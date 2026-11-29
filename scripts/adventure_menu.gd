@@ -1046,6 +1046,25 @@ func _settlement_dialogue() -> void:
 		var title := "Main" if kind == "main" else "Side"
 		var item: String = str(resident[kind])
 		var side_story: Dictionary = Game.REGIONAL_SIDE_STORIES.STORIES.get(dialogue_site_id, {}) if kind == "side" and dialogue_resident_index == 0 else {}
+		var resident_story: Dictionary = Game.RESIDENT_SIDE_STORIES.get_story(dialogue_site_id, dialogue_resident_index) if kind == "side" and dialogue_resident_index > 0 else {}
+		if not resident_story.is_empty():
+			_line("SIDE · " + str(resident_story["title"]), 17, UI.ACCENT)
+			match status:
+				"available":
+					_line(str(resident_story["available"]))
+					_line("Find the labelled %s near the settlement. Reward: %s." % [item, Game.settlement_reward_text(kind, dialogue_resident_index, dialogue_site_id)])
+					_action("Accept side quest · " + str(resident_story["title"]), _accept_settlement.bind(kind))
+				"active": _line("Please find my labelled %s near the settlement, then come back so we can decide what happens next." % item)
+				"found":
+					_line(str(resident_story["found"]))
+					_line("Both choices grant: " + Game.settlement_reward_text(kind, dialogue_resident_index, dialogue_site_id))
+					_action(str(resident_story["choice_a"]), _complete_resident_story.bind("a"))
+					_action(str(resident_story["choice_b"]), _complete_resident_story.bind("b"))
+				"done":
+					var decision: String = Game.resident_story_choice(dialogue_site_id, dialogue_resident_index)
+					if decision in ["a", "b"]: _line(str(resident_story["after_" + decision]))
+					else: _line("Thank you for returning the %s. The choice was made before this account was recorded." % item)
+			continue
 		if not side_story.is_empty():
 			_line("SIDE · " + str(side_story["title"]), 17, UI.ACCENT)
 			_line(str(side_story.get(status, "")))
@@ -1071,6 +1090,11 @@ func _settlement_dialogue() -> void:
 
 func _accept_settlement(kind: String) -> void:
 	_status = "Quest accepted. Look for the glowing item near the settlement." if Game.accept_settlement_quest(dialogue_site_id, kind, dialogue_resident_index) else "Quest already accepted."
+	_refresh()
+
+
+func _complete_resident_story(choice: String) -> void:
+	_status = "Quest complete. Reward collected." if Game.complete_resident_story(dialogue_site_id, dialogue_resident_index, choice) else "Find the item first."
 	_refresh()
 
 

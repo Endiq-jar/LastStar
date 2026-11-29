@@ -412,3 +412,15 @@ persist. Nox asks whether to staff a road light or light an open door and send
 guides; the decision has an inspectable roster and ending text. Both outcomes
 teach Lantern Pulse, a short-range damage and scout-interrupt spell. This uses
 existing scout assets and simple props rather than a custom enemy or cinematic.
+
+## Forty resident return choices
+
+Forty existing resident side quests across Ashvale, Elaris Capital, Lunareth,
+Tidefall, Glassheaven, Frostmere, Suncrest, Whispering Orchard, Ravenhold and
+Duskhaven now have individually written titles, requests, discovered context,
+two decisions and distinct persistent resident responses. The quests retain
+their original IDs, nearby collectible mechanics and existing equipment or
+other rewards; they are not forty new bespoke combat encounters. Both choices
+award the same existing reward once. Already-active and already-found saves
+continue normally; previously completed saves retain completion and do not
+invent a past choice.

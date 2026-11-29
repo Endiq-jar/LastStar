@@ -1362,6 +1362,78 @@ func _run() -> void:
 	Game.save_collection()
 	_log("INFO" if chronicle_ok else "FAIL", "25 gated story accounts, 14 regional arcs, finale choices and save compatibility=%s" % str(chronicle_ok))
 
+	# Forty authored resident side stories keep original IDs and rewards. Test
+	# every real dialogue branch, one-time completion, old found saves and reload.
+	var resident_stories_before: Dictionary = Game.guard_story.duplicate(true)
+	var resident_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
+	var resident_light_before: int = Game.starlight
+	var resident_potions_before: int = Game.potions
+	var resident_weapons_before: Array = Game.owned_weapons.duplicate()
+	var resident_blueprints_before: Array = Game.owned_blueprints.duplicate()
+	var resident_cosmetics_before: Array = Game.owned_cosmetics.duplicate()
+	var resident_outfits_before: Array = Game.owned_outfits.duplicate()
+	var resident_armor_before: bool = Game.owned_wayfarer_armor
+	Game.guard_story = {}
+	Game.settlement_quests = {}
+	var resident_stories_ok := menu != null and Game.RESIDENT_SIDE_STORIES.STORIES.size() == 40
+	var resident_titles := {}
+	if menu != null:
+		for resident_key in Game.RESIDENT_SIDE_STORIES.STORIES:
+			var resident_parts: PackedStringArray = str(resident_key).split(":")
+			var resident_site := str(resident_parts[0])
+			var resident_index := int(resident_parts[1])
+			var resident_data: Dictionary = Game.RESIDENT_SIDE_STORIES.get_story(resident_site, resident_index)
+			var resident_title := str(resident_data.get("title", ""))
+			resident_stories_ok = resident_stories_ok and not resident_titles.has(resident_title) and not resident_title.is_empty() and Game.settlement_quest_title(resident_site, "side", resident_index) == resident_title
+			resident_titles[resident_title] = true
+			resident_stories_ok = resident_stories_ok and not Game.complete_resident_story(resident_site, resident_index, "a")
+			var resident_accepted: bool = Game.accept_settlement_quest(resident_site, "side", resident_index)
+			var resident_collected: bool = Game.collect_settlement_item(resident_site, "side", resident_index)
+			resident_stories_ok = resident_stories_ok and resident_accepted and resident_collected and not Game.complete_resident_story(resident_site, resident_index, "invalid")
+			for resident_choice in ["a", "b"]:
+				# Restoring a legacy found entry is also how old found saves enter the
+				# new branching return step, without accepting or collecting again.
+				Game.settlement_quests["%s:%d:side" % [resident_site, resident_index]] = "found"
+				menu.set("dialogue_site_id", resident_site)
+				menu.set("dialogue_resident_index", resident_index)
+				menu.call("open_menu", "Dialogue")
+				var resident_body := menu.get("_body") as VBoxContainer
+				var resident_found_line := false
+				var resident_button: Button = null
+				for resident_child in resident_body.get_children():
+					if resident_child is Label and resident_child.text == str(resident_data["found"]): resident_found_line = true
+					if resident_child is Button and resident_child.text == str(resident_data["choice_" + resident_choice]): resident_button = resident_child
+				var resident_light_pre: int = Game.starlight
+				var resident_potions_pre: int = Game.potions
+				if resident_button != null: resident_button.pressed.emit()
+				else: resident_stories_ok = false
+				resident_stories_ok = resident_stories_ok and resident_found_line and Game.starlight == resident_light_pre + 10 and Game.potions == resident_potions_pre + 1 and not Game.complete_resident_story(resident_site, resident_index, resident_choice)
+				Game.guard_story = {}
+				Game.settlement_quests = {}
+				Game.load_collection()
+				resident_stories_ok = resident_stories_ok and Game.settlement_quest_status(resident_site, "side", resident_index) == "done" and Game.resident_story_choice(resident_site, resident_index) == resident_choice
+				menu.call("open_menu", "Dialogue")
+				resident_body = menu.get("_body") as VBoxContainer
+				var resident_after_found := false
+				for resident_child in resident_body.get_children():
+					if resident_child is Label and resident_child.text == str(resident_data["after_" + resident_choice]): resident_after_found = true
+				resident_stories_ok = resident_stories_ok and resident_after_found and str(resident_data["after_a"]) != str(resident_data["after_b"])
+				menu.call("close_menu")
+		menu.set("dialogue_site_id", "")
+		menu.set("dialogue_resident_index", 0)
+	Game.guard_story = resident_stories_before
+	Game.settlement_quests = resident_quests_before
+	Game.starlight = resident_light_before
+	Game.potions = resident_potions_before
+	Game.owned_weapons.assign(resident_weapons_before)
+	Game.owned_blueprints.assign(resident_blueprints_before)
+	Game.owned_cosmetics.assign(resident_cosmetics_before)
+	Game.owned_outfits.assign(resident_outfits_before)
+	Game.owned_wayfarer_armor = resident_armor_before
+	Game.save_collection()
+	Game.collection_changed.emit()
+	_log("INFO" if resident_stories_ok else "FAIL", "40 resident stories, 80 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
+
 	# Optional companion quest: real memorial interaction, prerequisites, both
 	# decisions, once-only reward, older clears and save persistence.
 	var arc_story: Dictionary = Game.guard_story.duplicate(true)

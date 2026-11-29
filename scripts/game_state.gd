@@ -169,6 +169,7 @@ const STORY_DUNGEONS := preload("res://scripts/story_dungeons.gd")
 const STORY_CHRONICLE := preload("res://scripts/story_chronicle.gd")
 const STORY_JOURNEY := preload("res://scripts/story_journey.gd")
 const REGIONAL_SIDE_STORIES := preload("res://scripts/regional_side_stories.gd")
+const RESIDENT_SIDE_STORIES := preload("res://scripts/resident_side_stories.gd")
 const OPTIONAL_DUNGEONS := preload("res://scripts/optional_dungeons.gd")
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -916,6 +917,20 @@ func collect_settlement_item(site_id: String, kind: String, resident_index: int 
 	return true
 
 
+# Forty resident stories branch only at the return step. Original quest keys,
+# collectibles and rewards remain intact, including active/found/done old saves.
+func complete_resident_story(site_id: String, resident_index: int, choice: String) -> bool:
+	if RESIDENT_SIDE_STORIES.get_story(site_id, resident_index).is_empty() or not ["a", "b"].has(choice): return false
+	if settlement_quest_status(site_id, "side", resident_index) != "found": return false
+	var key := "resident_choice:" + _settlement_quest_key(site_id, "side", resident_index)
+	guard_story[key] = choice
+	return complete_settlement_quest(site_id, "side", resident_index)
+
+
+func resident_story_choice(site_id: String, resident_index: int) -> String:
+	return str(guard_story.get("resident_choice:" + _settlement_quest_key(site_id, "side", resident_index), ""))
+
+
 func complete_settlement_quest(site_id: String, kind: String, resident_index: int = 0) -> bool:
 	if settlement_quest_status(site_id, kind, resident_index) != "found":
 		return false
@@ -1498,6 +1513,9 @@ func set_outfit_style(index: int) -> void:
 
 
 func settlement_quest_title(site_id: String, kind: String, index: int) -> String:
+	if kind == "side" and index > 0:
+		var resident_story: Dictionary = RESIDENT_SIDE_STORIES.get_story(site_id, index)
+		if not resident_story.is_empty(): return str(resident_story["title"])
 	if kind == "side" and index == 0:
 		var story: Dictionary = REGIONAL_SIDE_STORIES.STORIES.get(site_id, {})
 		if not story.is_empty(): return str(story["title"])
