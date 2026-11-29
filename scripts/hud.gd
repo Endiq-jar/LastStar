@@ -645,8 +645,9 @@ func _nearest_story_npc(actor: Node3D) -> Node3D:
 
 
 func _npc_name(npc: Node3D) -> String:
-	if npc.get_script() != null:
-		var sp := npc.get_script().resource_path
+	var npc_script := npc.get_script() as Script
+	if npc_script != null:
+		var sp := npc_script.resource_path
 		if sp in ["res://scripts/settler.gd", "res://scripts/neri_companion.gd", "res://scripts/veya_companion.gd"]:
 			var resident: Dictionary = SETTLEMENTS.resident(str(npc.get("site_id")), int(npc.get("resident_index")))
 			return str(resident.get("name", "resident"))
@@ -657,7 +658,8 @@ func _npc_name(npc: Node3D) -> String:
 
 func _open_npc_dialogue(npc: Node3D) -> void:
 	if npc == null or not is_instance_valid(npc) or npc.is_queued_for_deletion(): return
-	if npc.get_script() != null and npc.get_script().resource_path == "res://scripts/companion_unit.gd":
+	var npc_script := npc.get_script() as Script
+	if npc_script != null and npc_script.resource_path == "res://scripts/companion_unit.gd":
 		var cid := str(npc.get("companion_id"))
 		var home := str(Game.COMPANIONS.info(cid).get("home", ""))
 		if cid in ["prism", "nox", "delve", "aster"] and home != "":
