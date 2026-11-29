@@ -341,11 +341,6 @@ func _use_potion() -> void:
 func _quests() -> void:
 	_line("STAR GUARD JOURNAL", 23, UI.ACCENT)
 	var story := Game.guard_story
-	if int(story.get("concord_stage", 0)) == 1:
-		_line("Ilyra: I used to believe protecting someone meant deciding for them. When my patrol disappeared, I would not admit I needed help. Neri hears threats I cannot see; Veya notices patterns I miss. I can hold a ward open, but only if I trust their warning.")
-		_action("Ask Ilyra to share her ward pattern", _hear_concord_ilyra)
-	elif int(story.get("concord_stage", 0)) == 4:
-		_line("Ilyra: When Neri calls and Veya reads the rhythm, I no longer have to guess where to hold the ward. Thank you for making room for all three of us to learn.")
 	if not bool(story.get("seal_accepted", false)):
 		_line("Main · A Light Remembered: speak with Star Guard Ilyra in Ashvale.")
 	elif bool(story.get("seal_done", false)):
@@ -682,6 +677,11 @@ func _dialogue() -> void:
 		return
 	_line("STAR GUARD ILYRA", 25, UI.ACCENT)
 	var story := Game.guard_story
+	if int(story.get("concord_stage", 0)) == 1:
+		_line("Ilyra: I used to believe protecting someone meant deciding for them. When my patrol disappeared, I would not admit I needed help. Neri hears threats I cannot see; Veya notices patterns I miss. I can hold a ward open, but only if I trust their warning.")
+		_action("Ask Ilyra to share her ward pattern", _hear_concord_ilyra)
+	elif int(story.get("concord_stage", 0)) == 4:
+		_line("Ilyra: When Neri calls and Veya reads the rhythm, I no longer have to guess where to hold the ward. Thank you for making room for all three of us to learn.")
 	if bool(story.get("keeper_defeated", false)):
 		_line("THE PROMISE CARRIED HOME", 18, UI.ACCENT)
 		if bool(story.get("homecoming_done", false)):
