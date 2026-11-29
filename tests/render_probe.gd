@@ -1714,6 +1714,9 @@ func _run() -> void:
 		var veya_scout = load("res://scripts/hollow_sentry.gd").new()
 		world.add_child(veya_scout)
 		veya_scout.global_position = Vector3(2, 800, 0)
+		# This physics-frame probe temporarily moves the actor far from Lunareth.
+		# Keep its root alive until the identity check finishes, then resume streaming.
+		settlement_manager.set_process(false)
 		await get_tree().physics_frame
 		veya.set("_support_cooldown", 0.0)
 		veya.call("_process", 0.1)
@@ -1729,6 +1732,7 @@ func _run() -> void:
 		_log("INFO", "Veya synergy check=%s state=%s timer=%.2f" % [str(veya_ok), str(veya_scout.get("_state")), float(veya_scout.get("_timer"))])
 		veya_scout.queue_free()
 		veya_ok = veya_ok and Game.set_veya_following(false) and not veya.visible and veya_root.has_node("Resident_00")
+		settlement_manager.set_process(true)
 	else:
 		veya_ok = false
 	veya_actor.global_position = veya_position_before
