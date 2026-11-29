@@ -200,39 +200,42 @@ func _build() -> void:
 
 	# ---- bottom-center: stamina + burst energy -------------------------
 	var bottom_center := VBoxContainer.new()
+	bottom_center.name = "BottomCenter"
 	bottom_center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_center.offset_left = -230
-	bottom_center.offset_right = 230
-	bottom_center.offset_top = -195
+	bottom_center.offset_left = -220
+	bottom_center.offset_right = 148
+	bottom_center.offset_top = -178
 	bottom_center.offset_bottom = -18
-	bottom_center.add_theme_constant_override("separation", 7)
+	bottom_center.add_theme_constant_override("separation", 6)
 	root.add_child(bottom_center)
 
 	var navigation := HBoxContainer.new()
 	navigation.name = "GameplayNavigation"
 	navigation.alignment = BoxContainer.ALIGNMENT_CENTER
-	navigation.add_theme_constant_override("separation", 8)
+	navigation.add_theme_constant_override("separation", 4)
 	bottom_center.add_child(navigation)
-	for entry in [["Inventory", "Inventory"], ["Journal", "Character"]]:
+	for entry in [["Inventory", "Bag", "Inventory"], ["Journal", "Journal", "Character"]]:
 		var button := Button.new()
 		button.name = entry[0] + "Button"
-		button.text = entry[0]
-		button.custom_minimum_size = Vector2(82, 42)
+		button.text = entry[1]
+		button.custom_minimum_size = Vector2(56, 36)
+		button.add_theme_font_size_override("font_size", 12)
 		UI.button(button)
 		UI.icon(button, "Quests" if entry[0] == "Journal" else entry[0])
-		button.pressed.connect(_open_adventure.bind(entry[1]))
+		button.pressed.connect(_open_adventure.bind(entry[2]))
 		navigation.add_child(button)
 
 	var talk := Button.new()
 	talk.name = "TalkButton"
-	talk.text = "Talk / Use"
-	talk.custom_minimum_size = Vector2(82, 42)
+	talk.text = "Talk"
+	talk.custom_minimum_size = Vector2(54, 36)
+	talk.add_theme_font_size_override("font_size", 12)
 	UI.button(talk)
 	talk.pressed.connect(_talk_to_guard)
 	navigation.add_child(talk)
 	_context_button = Button.new()
 	_context_button.name = "NearbyObjectButton"
-	_context_button.custom_minimum_size = Vector2(110, 42)
+	_context_button.custom_minimum_size = Vector2(110, 38)
 	_context_button.visible = false
 	UI.button(_context_button)
 	_context_button.pressed.connect(_use_nearby_house_object)
@@ -240,21 +243,24 @@ func _build() -> void:
 	var dodge := Button.new()
 	dodge.name = "DodgeButton"
 	dodge.text = "Dodge"
-	dodge.custom_minimum_size = Vector2(82, 42)
+	dodge.custom_minimum_size = Vector2(56, 36)
+	dodge.add_theme_font_size_override("font_size", 12)
 	UI.button(dodge)
 	dodge.pressed.connect(func(): _emit_action("dodge"))
 	navigation.add_child(dodge)
 	var heavy := Button.new()
 	heavy.name = "HeavyButton"
 	heavy.text = "Heavy"
-	heavy.custom_minimum_size = Vector2(82, 42)
+	heavy.custom_minimum_size = Vector2(56, 36)
+	heavy.add_theme_font_size_override("font_size", 12)
 	UI.button(heavy)
 	heavy.pressed.connect(func(): _emit_action("heavy_attack"))
 	navigation.add_child(heavy)
 	var parry := Button.new()
 	parry.name = "ParryButton"
 	parry.text = "Parry"
-	parry.custom_minimum_size = Vector2(78, 42)
+	parry.custom_minimum_size = Vector2(54, 36)
+	parry.add_theme_font_size_override("font_size", 12)
 	UI.button(parry)
 	parry.pressed.connect(func(): _emit_action("parry"))
 	navigation.add_child(parry)
@@ -270,7 +276,7 @@ func _build() -> void:
 	energy_row.add_child(e_label)
 	_energy = ProgressBar.new()
 	_energy.max_value = Game.MAX_ENERGY
-	_energy.custom_minimum_size = Vector2(320, 13)
+	_energy.custom_minimum_size = Vector2(240, 12)
 	_energy.show_percentage = false
 	_energy.add_theme_stylebox_override("background", _bar_bg())
 	_energy.add_theme_stylebox_override("fill", _bar_fill(Color(0.70, 0.65, 0.98)))
@@ -278,7 +284,7 @@ func _build() -> void:
 
 	_stamina = ProgressBar.new()
 	_stamina.max_value = Game.MAX_STAMINA
-	_stamina.custom_minimum_size = Vector2(460, 11)
+	_stamina.custom_minimum_size = Vector2(360, 10)
 	_stamina.show_percentage = false
 	_stamina.add_theme_stylebox_override("background", _bar_bg())
 	_stamina.add_theme_stylebox_override("fill", _bar_fill(Color(0.65, 0.80, 1.0)))
@@ -286,6 +292,7 @@ func _build() -> void:
 
 	# ---- bottom-right: actions ------------------------------------------
 	var actions := HBoxContainer.new()
+	actions.name = "ActionCluster"
 	actions.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	actions.offset_left = -470
 	actions.offset_top = -156
@@ -638,14 +645,28 @@ func _nearest_story_npc(actor: Node3D) -> Node3D:
 
 
 func _npc_name(npc: Node3D) -> String:
-	if npc.get_script() != null and npc.get_script().resource_path in ["res://scripts/settler.gd", "res://scripts/neri_companion.gd", "res://scripts/veya_companion.gd"]:
-		var resident: Dictionary = SETTLEMENTS.resident(str(npc.get("site_id")), int(npc.get("resident_index")))
-		return str(resident.get("name", "resident"))
+	if npc.get_script() != null:
+		var sp := npc.get_script().resource_path
+		if sp in ["res://scripts/settler.gd", "res://scripts/neri_companion.gd", "res://scripts/veya_companion.gd"]:
+			var resident: Dictionary = SETTLEMENTS.resident(str(npc.get("site_id")), int(npc.get("resident_index")))
+			return str(resident.get("name", "resident"))
+		if sp == "res://scripts/companion_unit.gd":
+			return str(Game.COMPANIONS.info(str(npc.get("companion_id"))).get("name", "Companion"))
 	return "Ilyra"
 
 
 func _open_npc_dialogue(npc: Node3D) -> void:
 	if npc == null or not is_instance_valid(npc) or npc.is_queued_for_deletion(): return
+	if npc.get_script() != null and npc.get_script().resource_path == "res://scripts/companion_unit.gd":
+		var cid := str(npc.get("companion_id"))
+		var home := str(Game.COMPANIONS.info(cid).get("home", ""))
+		if cid in ["prism", "nox", "delve", "aster"] and home != "":
+			_adventure_menu.set("dialogue_site_id", home)
+			_adventure_menu.set("dialogue_resident_index", 0)
+			_open_adventure("Dialogue")
+		else:
+			_open_adventure("Companions")
+		return
 	var id := ""
 	var index := 0
 	if npc.get_script() != null and npc.get_script().resource_path in ["res://scripts/settler.gd", "res://scripts/neri_companion.gd", "res://scripts/veya_companion.gd"]:

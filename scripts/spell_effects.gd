@@ -94,26 +94,29 @@ static func _handle_legacy_exact(
 			return true
 		"lantern_pulse":
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(player.global_position) < radius and _los(player, origin, foe):
-					if foe.has_method("take_hit"): foe.call("take_hit", power, element, forward)
-					if is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("interrupt_attack"):
-						foe.call("interrupt_attack", 2.0 if evolved else 1.0)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and not f.is_queued_for_deletion() and f.global_position.distance_to(player.global_position) < radius and _los(player, origin, f):
+					if f.has_method("take_hit"): f.call("take_hit", power, element, forward)
+					if is_instance_valid(f) and not f.is_queued_for_deletion() and f.has_method("interrupt_attack"):
+						f.call("interrupt_attack", 2.0 if evolved else 1.0)
 			Game.toast.emit("Lantern Pulse: nearby foes struck and scouts interrupted")
 			return true
 		"concord_ward":
 			Game.shield_points = maxf(Game.shield_points, 85.0 * mastery)
 			Game.stats_changed.emit()
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(player.global_position) < radius and foe.has_method("apply_slow") and _los(player, origin, foe):
-					foe.call("apply_slow", 4.5 if evolved else 3.0)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and not f.is_queued_for_deletion() and f.global_position.distance_to(player.global_position) < radius and f.has_method("apply_slow") and _los(player, origin, f):
+					f.call("apply_slow", 4.5 if evolved else 3.0)
 			Game.toast.emit("Concord Ward: shield raised and nearby scouts slowed")
 			return true
 		"rootward":
 			Game.shield_points = maxf(Game.shield_points, 50.0 * mastery)
 			Game.stats_changed.emit()
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(player.global_position) < radius and foe.has_method("apply_slow") and _los(player, origin, foe):
-					foe.call("apply_slow", 3.5 if evolved else 2.0)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and not f.is_queued_for_deletion() and f.global_position.distance_to(player.global_position) < radius and f.has_method("apply_slow") and _los(player, origin, f):
+					f.call("apply_slow", 3.5 if evolved else 2.0)
 			Game.toast.emit("Rootward: shield raised and nearby scouts slowed")
 			return true
 		"watchfire":
@@ -124,10 +127,11 @@ static func _handle_legacy_exact(
 			return true
 		"echo_resonance":
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(player.global_position) < radius and _los(player, origin, foe):
-					if foe.has_method("take_hit"): foe.call("take_hit", power, element, forward)
-					if is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("apply_slow"):
-						foe.call("apply_slow", 2.0 + minf(2.0, (mastery - 1.0) * 1.333333))
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and not f.is_queued_for_deletion() and f.global_position.distance_to(player.global_position) < radius and _los(player, origin, f):
+					if f.has_method("take_hit"): f.call("take_hit", power, element, forward)
+					if is_instance_valid(f) and not f.is_queued_for_deletion() and f.has_method("apply_slow"):
+						f.call("apply_slow", 2.0 + minf(2.0, (mastery - 1.0) * 1.333333))
 			Game.toast.emit("Echo Resonance: nearby foes slowed")
 			return true
 		"harbor_light":
@@ -148,9 +152,10 @@ static func _handle_legacy_exact(
 			return true
 		"dusk_seal":
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(player.global_position) < radius and foe.has_method("interrupt_attack") and _los(player, origin, foe):
-					foe.call("interrupt_attack", 3.0 if evolved else 2.0)
-					foe.call("take_hit", power, element, forward)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and f.global_position.distance_to(player.global_position) < radius and f.has_method("interrupt_attack") and _los(player, origin, f):
+					f.call("interrupt_attack", 3.0 if evolved else 2.0)
+					f.call("take_hit", power, element, forward)
 			Game.toast.emit("Dusk Seal interrupts nearby scouts")
 			return true
 		"tide_step":
@@ -184,10 +189,14 @@ static func _cast_construct(
 ) -> void:
 	var place: Vector3 = player.call("_safe_spatial_destination", forward, clampf(reach, 1.8, 7.0))
 	var duration := 14.0 if evolved else 10.0
-	var node := StaticBody3D.new() if behavior in ["construct_pillar", "construct_wall", "construct_bridge", "construct_monolith"] else Node3D.new()
-	if node is StaticBody3D:
-		node.collision_layer = 1
-		node.collision_mask = 0
+	var node: Node3D
+	if behavior in ["construct_pillar", "construct_wall", "construct_bridge", "construct_monolith"]:
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		node = body
+	else:
+		node = Node3D.new()
 	node.name = "Construct_" + id
 	node.position = place
 
@@ -342,22 +351,24 @@ static func _cast_spatial(
 			var focus: Vector3 = player.call("_safe_spatial_destination", forward, clampf(reach * 0.7, 3.0, 10.0))
 			FX.ring_burst(world, focus + Vector3(0, 0.6, 0), color, 2.5)
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(focus) <= maxf(6.0, radius):
-					if foe is CharacterBody3D and not bool(foe.get("is_keeper")) and not bool(foe.get("is_dragon")):
-						var pull := (focus - foe.global_position)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and f.global_position.distance_to(focus) <= maxf(6.0, radius):
+					if f is CharacterBody3D and not bool(f.get("is_keeper")) and not bool(f.get("is_dragon")):
+						var pull := (focus - f.global_position)
 						pull.y = 0.0
-						foe.global_position += pull * 0.55
-					if foe.has_method("take_hit"):
-						foe.call("take_hit", power, element, forward)
+						f.global_position += pull * 0.55
+					if f.has_method("take_hit"):
+						f.call("take_hit", power, element, forward)
 		"spatial_repel":
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(player.global_position) <= maxf(6.0, radius):
-					var push := (foe.global_position - player.global_position)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and f.global_position.distance_to(player.global_position) <= maxf(6.0, radius):
+					var push := (f.global_position - player.global_position)
 					push.y = 0.0
-					if push.length() > 0.1 and foe is CharacterBody3D and not bool(foe.get("is_keeper")):
-						foe.global_position += push.normalized() * 4.5
-					if foe.has_method("take_hit"):
-						foe.call("take_hit", power, element, forward)
+					if push.length() > 0.1 and f is CharacterBody3D and not bool(f.get("is_keeper")):
+						f.global_position += push.normalized() * 4.5
+					if f.has_method("take_hit"):
+						f.call("take_hit", power, element, forward)
 		"spatial_anchor":
 			if player.has_meta("spatial_anchor_pos") and float(Time.get_ticks_msec()) * 0.001 - float(player.get_meta("spatial_anchor_time", 0.0)) <= 10.0:
 				var anchor: Vector3 = player.get_meta("spatial_anchor_pos")
@@ -488,8 +499,9 @@ static func _cast_arcane(
 		"arcane_seekers":
 			var targets: Array[Node3D] = []
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(origin) <= maxf(18.0, reach) and _los(player, origin, foe):
-					targets.append(foe)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and f.global_position.distance_to(origin) <= maxf(18.0, reach) and _los(player, origin, f):
+					targets.append(f)
 			var max_hits := 6 if evolved else 4
 			for i in range(mini(max_hits, targets.size())):
 				var t := targets[i]
@@ -566,11 +578,12 @@ static func _cast_forbidden(
 		"forb_implosion":
 			var focus: Vector3 = player.call("_safe_spatial_destination", forward, 7.0)
 			for foe in player.get_tree().get_nodes_in_group("enemy"):
-				if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(focus) <= maxf(7.0, radius):
-					if foe is CharacterBody3D and not bool(foe.get("is_keeper")):
-						foe.global_position = foe.global_position.lerp(focus, 0.55)
-					if foe.has_method("take_hit"):
-						foe.call("take_hit", power, element, forward)
+				var f := foe as Node3D
+				if f != null and is_instance_valid(f) and f.global_position.distance_to(focus) <= maxf(7.0, radius):
+					if f is CharacterBody3D and not bool(f.get("is_keeper")):
+						f.global_position = f.global_position.lerp(focus, 0.55)
+					if f.has_method("take_hit"):
+						f.call("take_hit", power, element, forward)
 		"forb_lifesteal":
 			var hit_count := _aoe_damage(player, origin, origin + forward * 3.0, maxf(6.0, radius), power, element, forward)
 			if hit_count > 0:
@@ -660,34 +673,37 @@ static func _aoe_damage(
 ) -> int:
 	var hits := 0
 	for foe in player.get_tree().get_nodes_in_group("enemy"):
-		if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion():
-			if foe.global_position.distance_to(center) <= radius and _los(player, origin, foe):
-				if foe.has_method("take_hit"):
-					foe.call("take_hit", power, element, forward)
+		var f := foe as Node3D
+		if f != null and is_instance_valid(f) and not f.is_queued_for_deletion():
+			if f.global_position.distance_to(center) <= radius and _los(player, origin, f):
+				if f.has_method("take_hit"):
+					f.call("take_hit", power, element, forward)
 					hits += 1
-				if interrupt and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("interrupt_attack"):
-					foe.call("interrupt_attack", 1.5)
+				if interrupt and is_instance_valid(f) and not f.is_queued_for_deletion() and f.has_method("interrupt_attack"):
+					f.call("interrupt_attack", 1.5)
 	return hits
 
 
 static func _aoe_slow(player: CharacterBody3D, radius: float, duration: float) -> void:
 	var origin: Vector3 = player.global_position + Vector3(0.0, 1.1, 0.0)
 	for foe in player.get_tree().get_nodes_in_group("enemy"):
-		if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(player.global_position) <= radius and _los(player, origin, foe):
-			if foe.has_method("apply_slow"):
-				foe.call("apply_slow", duration)
+		var f := foe as Node3D
+		if f != null and is_instance_valid(f) and f.global_position.distance_to(player.global_position) <= radius and _los(player, origin, f):
+			if f.has_method("apply_slow"):
+				f.call("apply_slow", duration)
 
 
 static func _nearest_front_enemy(player: CharacterBody3D, origin: Vector3, forward: Vector3, max_dist: float) -> Node3D:
 	var best: Node3D = null
 	var best_d := max_dist
 	for foe in player.get_tree().get_nodes_in_group("enemy"):
-		if foe is Node3D and is_instance_valid(foe):
-			var to_f: Vector3 = foe.global_position - origin
+		var f := foe as Node3D
+		if f != null and is_instance_valid(f):
+			var to_f: Vector3 = f.global_position - origin
 			var d := to_f.length()
-			if d <= best_d and to_f.normalized().dot(forward) > 0.25 and _los(player, origin, foe):
+			if d <= best_d and to_f.normalized().dot(forward) > 0.25 and _los(player, origin, f):
 				best_d = d
-				best = foe
+				best = f
 	return best
 
 

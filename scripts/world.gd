@@ -91,6 +91,7 @@ func _ready() -> void:
 	_spawn_settlements()
 	_spawn_neri_companion()
 	_spawn_veya_companion()
+	_spawn_extra_companions()
 	_spawn_ashvale_hollow()
 	_spawn_memory_vault()
 	_spawn_suncrest_roost()
@@ -1254,6 +1255,11 @@ func _spawn_settlements() -> void:
 	manager.set_script(load("res://scripts/settlement_stream.gd"))
 	add_child(manager)
 	manager.call("setup", self, get_node("Player"))
+	var sq_world := Node3D.new()
+	sq_world.name = "SideQuests"
+	sq_world.set_script(load("res://scripts/side_quest_world.gd"))
+	add_child(sq_world)
+	sq_world.call("setup", self, get_node("Player"))
 
 
 func _spawn_neri_companion() -> void:
@@ -1270,6 +1276,17 @@ func _spawn_veya_companion() -> void:
 	companion.set_script(load("res://scripts/veya_companion.gd"))
 	companion.position = get_node("Player").position
 	add_child(companion)
+
+
+func _spawn_extra_companions() -> void:
+	var script_res := load("res://scripts/companion_unit.gd")
+	for cid in ["ember", "volt", "prism", "nox", "delve", "aster"]:
+		var unit := Node3D.new()
+		unit.name = "Companion_" + cid.capitalize()
+		unit.set_script(script_res)
+		unit.set("companion_id", cid)
+		unit.position = get_node("Player").position
+		add_child(unit)
 
 
 func _spawn_story_contact() -> void:

@@ -3,9 +3,9 @@ extends Control
 
 signal closed
 const UI := preload("res://scripts/ui_style.gd")
-const TABS := ["Character", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
+const TABS := ["Character", "Companions", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
 const HOME_TABS := ["Wardrobe", "Profile", "Settings", "Shop"]
-const GAME_TABS := ["Inventory", "Character", "Quests", "Wish", "Level Up", "Story"]
+const GAME_TABS := ["Inventory", "Character", "Companions", "Quests", "Wish", "Level Up", "Story"]
 var home_mode := false
 var dialogue_site_id := ""
 var shop_site_id := ""
@@ -30,6 +30,7 @@ var _research_second := 1
 var _research_shape := 0
 var _research_reach := 0
 var _research_intensity := 0
+var _side_quest_site := "ashvale"
 const ITEM_ICONS := {
 	"Potion": preload("res://icons/items/potion.svg"),
 	"Moonstone": preload("res://icons/items/moonstone.svg"),
@@ -209,6 +210,7 @@ func _refresh() -> void:
 	_balance.text = "✧ %d starlight    ◇ %d Ane     " % [Game.starlight, Game.coins]
 	match _tab:
 		"Character": _character()
+		"Companions": _companions()
 		"Inventory": _inventory()
 		"Quests": _quests()
 		"Wish": _wish()
@@ -449,6 +451,37 @@ func _quests() -> void:
 		_line(Game.story_ending())
 	else:
 		_line("Aetheris · The underground gate requires Ilyra's memory quest and the original 100 Hollow victories (the five new Hollows are optional).")
+	_line("REGIONAL SIDE QUESTS · %d / %d" % [Game.regional_completed_count(), Game.SIDE_QUESTS.QUESTS.size()], 18, UI.ACCENT)
+	_line("168 authored tasks across 8 archetypes (hunt, escort, collect, puzzle, rescue, delivery, recon, clear). Rewards upgrade spells, items, companion bonds, and permanent stats.")
+	var region_pick := HFlowContainer.new()
+	region_pick.add_theme_constant_override("h_separation", 6)
+	region_pick.add_theme_constant_override("v_separation", 6)
+	_body.add_child(region_pick)
+	for site_entry in SETTLEMENTS.SITES:
+		var r_id := str(site_entry["id"])
+		var rb := Button.new()
+		rb.text = "%s (%d/12)" % [str(site_entry["name"]), Game.regional_completed_count(r_id)]
+		rb.custom_minimum_size = Vector2(0, 32)
+		UI.button(rb, _side_quest_site == r_id)
+		rb.pressed.connect(_select_side_quest_site.bind(r_id))
+		region_pick.add_child(rb)
+	for rq in Game.SIDE_QUESTS.for_site(_side_quest_site):
+		var qid := str(rq["id"])
+		var rstatus := Game.regional_quest_status(qid)
+		var arch := str(rq["archetype"]).capitalize()
+		var unlocked := Game.regional_quest_unlocked(qid)
+		var state_lbl := "Completed" if rstatus == "done" else ("Ready to claim" if rstatus == "ready" else ("In progress" if rstatus == "active" else ("Available" if unlocked else "Locked")))
+		_line("[%s] %s · %s" % [arch, str(rq["title"]), state_lbl], 16, UI.ACCENT if rstatus in ["active", "ready"] else UI.TEXT)
+		if rstatus == "done":
+			_line("Consequence: %s · %s" % [str(rq["consequence"]), str(rq["reward_text"])], 14, Color(0.66, 0.94, 0.72))
+		elif unlocked:
+			_line("%s  Reward: %s." % [str(rq["objective"]), str(rq["reward_text"])], 14)
+			if rstatus == "available":
+				_action("Accept · %s" % str(rq["title"]), _accept_regional_quest.bind(qid))
+			elif rstatus == "ready":
+				_action("Claim reward · %s" % str(rq["title"]), _complete_regional_quest.bind(qid))
+		else:
+			_line("Requires prerequisite completion before accepting.", 14, Color(0.68, 0.70, 0.80))
 	_line("SETTLEMENT QUESTS", 18, UI.ACCENT)
 	var any_quest := false
 	for site in SETTLEMENTS.SITES:
@@ -1032,6 +1065,33 @@ func _settlement_dialogue() -> void:
 				_line("Prism: Neither is perfect. Choose the plan to take back to Neri; both teach Harbor Light.")
 				_action("Give each crew a warning signal", _choose_harbor_story.bind("shared"))
 				_action("Build a public harbour warning station", _choose_harbor_story.bind("station"))
+		if dialogue_site_id in ["glassheaven", "duskhaven", "deep", "starfall"]:
+			var site_cid := str({"glassheaven": "prism", "duskhaven": "nox", "deep": "delve", "starfall": "aster"}.get(dialogue_site_id, ""))
+			var cmeta: Dictionary = Game.COMPANIONS.info(site_cid)
+			var cstage: int = Game.companion_quest_stage(site_cid)
+			_line("COMPANION ARC · %s" % str(cmeta.get("quest_title", "")), 17, UI.ACCENT)
+			match cstage:
+				0:
+					if Game.can_begin_companion_quest(site_cid):
+						_line("%s: I need someone who walks outside the official walls. Help me finish this work?" % str(cmeta.get("name", "")))
+						_action("Help %s · begin %s" % [str(cmeta.get("name", "")), str(cmeta.get("quest_title", ""))], _begin_companion_quest.bind(site_cid))
+					else:
+						_line(Game.companion_quest_objective(site_cid))
+				1:
+					if Game.companion_quest_ready(site_cid):
+						_line("%s: Everything is ready. How should we preserve this truth?" % str(cmeta.get("name", "")))
+						var chmap: Dictionary = cmeta.get("choices", {})
+						for ch_key in chmap:
+							_action(str(chmap[ch_key]), _complete_companion_quest.bind(site_cid, str(ch_key)))
+					else:
+						_line(Game.companion_quest_objective(site_cid))
+				2:
+					var active_now := Game.companion_following(site_cid)
+					_line("%s: %s (Bond %d/5)" % [str(cmeta.get("name", "")), str(cmeta.get("gift_name", "")), Game.companion_bond(site_cid)])
+					if active_now:
+						_action("Ask %s to return to %s" % [str(cmeta.get("name", "")), str(cmeta.get("home_name", "town"))], _toggle_companion_follow.bind(site_cid, false))
+					else:
+						_action("Invite %s to travel with you" % str(cmeta.get("name", "")), _toggle_companion_follow.bind(site_cid, true))
 		if dialogue_site_id == "ashvale" and int(Game.guard_story.get("ilyra_arc_stage", 0)) == 6:
 			_line("Mira: I will help Ilyra carry the letters. Each family can decide what to keep and what to share. Thank you for bringing their loved ones home in words.")
 			_action("Deliver the letters with Mira and Ilyra", _deliver_ilyra_letters)
@@ -1356,13 +1416,13 @@ func _finish_watch_story(choice: String) -> void:
 
 func _set_veya_following(following: bool) -> void:
 	_status = "Veya joins your journey." if following else "Veya returns to Lunareth."
-	if not Game.set_veya_following(following): _status = "Complete The Wander That Waited first."
+	if not Game.set_companion_following("veya", following): _status = "Complete The Wander That Waited first."
 	_refresh()
 
 
 func _set_neri_following(following: bool) -> void:
 	_status = "Neri joins your journey." if following else "Neri returns to Tidefall."
-	if not Game.set_neri_following(following): _status = "Complete A Bell Between Shores first."
+	if not Game.set_companion_following("neri", following): _status = "Complete A Bell Between Shores first."
 	_refresh()
 
 
@@ -1428,6 +1488,108 @@ func _resolve_hollow_memory(choice: String) -> void:
 
 func _set_ilyra_following(following: bool) -> void:
 	_status = "Ilyra joins your journey." if following else "Ilyra returns to Ashvale."
-	if not Game.set_ilyra_following(following):
+	if not Game.set_companion_following("ilyra", following):
 		_status = "Complete Ilyra's first quest first."
 	_refresh()
+
+
+func _companions() -> void:
+	var active := Game.active_companions()
+	_line("TRAVELLING COMPANIONS (%d / %d active)" % [active.size(), Game.MAX_ACTIVE_COMPANIONS], 21, UI.ACCENT)
+	if active.is_empty():
+		_line("No companions travelling right now. Unlock companions through their quests and bring up to 2 into the field for Gifts and Pair Synergies.", 15)
+	else:
+		var names: Array[String] = []
+		for aid in active:
+			names.append(str(Game.COMPANIONS.info(aid).get("name", aid)))
+		_line("Active party: %s" % " + ".join(names), 16, UI.ACCENT)
+		var syns := Game.active_companion_synergies()
+		if not syns.is_empty():
+			for syn in syns:
+				_line("Pair Synergy · %s: %s" % [str(syn["name"]), str(syn["desc"])], 15, Color(0.65, 0.94, 0.72))
+		elif active.size() == 2:
+			_line("Pair Bonus: +15% Gift potency from travelling together.", 15, Color(0.75, 0.88, 1.0))
+
+	_line("COMPANION ROSTER (9)", 21, UI.ACCENT)
+	for cid in Game.COMPANIONS.ORDER:
+		var meta: Dictionary = Game.COMPANIONS.info(cid)
+		var unlocked := Game.companion_unlocked(cid)
+		var bond := Game.companion_bond(cid)
+		var stars := ""
+		for s in range(5):
+			stars += "★" if s < bond else "☆"
+		var following := Game.companion_following(cid)
+		var status_tag := "ACTIVE" if following else ("Ready" if unlocked else "Locked")
+		_line("%s — %s (%s · %s)  %s  [%s]" % [str(meta["name"]), str(meta["title"]), str(meta["element"]), str(meta["home_name"]), stars, status_tag], 18, UI.ACCENT if following else UI.TEXT)
+		_line(str(meta["summary"]), 14)
+		_line("Gift · %s: %s | %s" % [str(meta["gift_name"]), str(meta["gift_base"]), str(meta["gift_awakened"])], 14, Color(0.78, 0.88, 1.0))
+		if bond >= 1 and bond <= 5:
+			var blines: Array = meta.get("bond_lines", [])
+			if bond - 1 < blines.size():
+				_line(str(blines[bond - 1]), 14, Color(0.86, 0.82, 0.96))
+		var obj := Game.companion_quest_objective(cid)
+		if obj != "":
+			_line("Personal Quest · %s: %s" % [str(meta["quest_title"]), obj], 14, UI.ACCENT)
+		if unlocked:
+			_action("Rest %s at %s" % [str(meta["name"]), str(meta["home_name"])] if following else "Invite %s to travel (%d/%d)" % [str(meta["name"]), active.size(), Game.MAX_ACTIVE_COMPANIONS], _toggle_companion_follow.bind(cid, not following))
+			if bond < 5:
+				_action("Deepen Bond with %s (%d/5 · 20 starlight)" % [str(meta["name"]), bond], _gift_companion_bond.bind(cid), Game.starlight >= 20)
+		elif cid in ["ember", "volt"]:
+			var qst := Game.companion_quest_stage(cid)
+			if qst == 0 and Game.can_begin_companion_quest(cid):
+				_action("Begin %s's Quest · %s" % [str(meta["name"]), str(meta["quest_title"])], _begin_companion_quest.bind(cid))
+			elif qst == 1 and Game.companion_quest_ready(cid):
+				var chs: Dictionary = meta.get("choices", {})
+				for ckey in chs:
+					_action("%s · %s" % [str(meta["name"]), str(chs[ckey])], _complete_companion_quest.bind(cid, str(ckey)))
+
+
+func _toggle_companion_follow(id: String, following: bool) -> void:
+	var cname := str(Game.COMPANIONS.info(id).get("name", id))
+	if Game.set_companion_following(id, following):
+		_status = "%s now travels with you (max 2 active)." % cname if following else "%s returns to camp." % cname
+	else:
+		_status = "Complete %s's personal quest first." % cname
+	_refresh()
+
+
+func _gift_companion_bond(id: String) -> void:
+	if Game.starlight < 20 or Game.companion_bond(id) >= 5:
+		_status = "Need 20 starlight (or Bond already maxed)."
+		_refresh()
+		return
+	Game.starlight -= 20
+	var b := Game.add_companion_bond(id, 1)
+	_status = "%s reached Bond %d/5!" % [str(Game.COMPANIONS.info(id).get("name", id)), b]
+	_refresh()
+
+
+func _begin_companion_quest(id: String) -> void:
+	var title := str(Game.COMPANIONS.info(id).get("quest_title", "Quest"))
+	_status = "%s added to your journal." % title if Game.begin_companion_quest(id) else "Not ready to begin %s yet." % title
+	_refresh()
+
+
+func _complete_companion_quest(id: String, choice: String) -> void:
+	var meta: Dictionary = Game.COMPANIONS.info(id)
+	if Game.complete_companion_quest(id, choice):
+		_status = "%s completed! %s unlocked and signature spell learned (+40 starlight)." % [str(meta.get("quest_title", "")), str(meta.get("name", id))]
+	else:
+		_status = "Finish the objective before resolving this quest."
+	_refresh()
+
+
+func _select_side_quest_site(site_id: String) -> void:
+	_side_quest_site = site_id
+	_refresh()
+
+
+func _accept_regional_quest(qid: String) -> void:
+	_status = "Side quest accepted." if Game.accept_regional_quest(qid) else "Unlock its prerequisite first."
+	_refresh()
+
+
+func _complete_regional_quest(qid: String) -> void:
+	_status = "Side quest completed!" if Game.complete_regional_quest(qid) else "Quest not ready to claim yet."
+	_refresh()
+

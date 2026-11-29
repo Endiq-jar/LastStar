@@ -335,7 +335,10 @@ func _ready() -> void:
 						failures.append("grass card UV is upside down at vertex %d" % i)
 						break
 
-		var meadow := Image.load_from_file("res://textures/terrain/meadow.webp")
+		var meadow_tex := load("res://textures/terrain/meadow.webp") as Texture2D
+		var meadow: Image = meadow_tex.get_image() if meadow_tex != null else null
+		if meadow != null and meadow.is_compressed():
+			meadow.decompress()
 		if meadow == null or meadow.is_empty():
 			failures.append("could not read the meadow source texture")
 		else:

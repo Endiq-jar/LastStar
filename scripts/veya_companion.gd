@@ -41,7 +41,10 @@ func _process(delta: float) -> void:
 		ray.exclude = [player.get_rid()]
 		if not player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): continue
 		_support_cooldown = 22.0
-		foe.call("apply_slow", 6.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else 4.0)
+		var bond := Game.companion_bond("veya")
+		foe.call("apply_slow", 6.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (5.0 if bond >= 4 else 4.0))
+		if bond >= 4 and foe.has_method("take_stagger"):
+			foe.call("take_stagger", 35.0)
 		if bool(Game.guard_story.get("neri_following", false)) and int(Game.guard_story.get("harbor_stage", 0)) == 3 and foe.has_method("interrupt_attack"):
 			foe.call("interrupt_attack", 1.2)
 			Game.toast.emit("Veya and Neri: a warning breaks the scout's attack")

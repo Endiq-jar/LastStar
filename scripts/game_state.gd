@@ -186,6 +186,9 @@ const REGIONAL_SIDE_STORIES := preload("res://scripts/regional_side_stories.gd")
 const RESIDENT_SIDE_STORIES := preload("res://scripts/resident_side_stories.gd")
 const RESIDENT_EXPEDITIONS := preload("res://scripts/resident_expeditions.gd")
 const OPTIONAL_DUNGEONS := preload("res://scripts/optional_dungeons.gd")
+const COMPANIONS := preload("res://scripts/companion_catalog.gd")
+const SIDE_QUESTS := preload("res://scripts/side_quest_catalog.gd")
+const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
 const STORY_MEMORIES := [
@@ -289,6 +292,20 @@ func story_ending() -> String:
 			conclusion += " Back in Ashvale, Ilyra remembers your promise to protect the valley. The people now share that watch with you."
 		else:
 			conclusion += " Back in Ashvale, Ilyra remembers your search for answers. The people now keep the questions open together."
+	var quests: Dictionary = guard_story.get("companion_quests", {})
+	var choices: Dictionary = guard_story.get("companion_choices", {})
+	if int(quests.get("ember", 0)) == 2:
+		conclusion += " Ember keeps Suncrest's caravan beacon blazing openly along every pass." if str(choices.get("ember", "")) == "kindle" else " Ember passes private flint-torches to wanderers crossing Suncrest at dusk."
+	if int(quests.get("volt", 0)) == 2:
+		conclusion += " Volt keeps watchtower storm-lines humming across Capital routes." if str(choices.get("volt", "")) == "strike" else " Volt anchors lightning wards over every farmhouse roof from Capital to Ashvale."
+	if int(quests.get("prism", 0)) == 2:
+		conclusion += " Prism beams clear warnings across Glassheaven's refracted horizon." if str(choices.get("prism", "")) == "focus" else " Prism scatters listening quartz shards so every town hears every voice."
+	if int(quests.get("nox", 0)) == 2:
+		conclusion += " Nox displays Duskhaven's altered and authentic ledgers side by side." if str(choices.get("nox", "")) == "expose" else " Nox protects witness keys across Duskhaven's surviving archive."
+	if int(quests.get("delve", 0)) == 2:
+		conclusion += " Delve reinforces the Deep's maintenance road for surface and quarry crews alike." if str(choices.get("delve", "")) == "mend" else " Delve outfits waystations along the Deep's stairs for anyone caught below."
+	if int(quests.get("aster", 0)) == 2:
+		conclusion += " Aster opens Starfall's sky register for every witness to sign." if str(choices.get("aster", "")) == "chart" else " Aster shares brass astrolabes across caravan roads so no guide navigates blind."
 	return conclusion
 
 
@@ -559,7 +576,7 @@ func character() -> Dictionary:
 
 
 func max_hp() -> float:
-	return float(character()["max_hp"])
+	return float(character()["max_hp"]) + regional_quest_hp_bonus()
 
 
 func _ensure_health() -> void:
@@ -592,7 +609,12 @@ func max_energy() -> float:
 
 
 func light_regen_rate() -> float:
-	return (2.6 + 0.35 * float(maxi(0, character_levels[party_index] - 1))) * light_regen_mult
+	return (2.6 + 0.35 * float(maxi(0, character_levels[party_index] - 1)) + companion_light_regen_bonus() + regional_quest_light_bonus()) * light_regen_mult
+
+
+func grant_shield(amount: float, _duration: float = 8.0) -> void:
+	shield_points = maxf(shield_points, maxf(0.0, amount))
+	stats_changed.emit()
 
 
 func set_combat_buff(kind: String, value: float, duration: float) -> void:
@@ -643,7 +665,7 @@ func damage(amount: float) -> void:
 	var aegis := 1.0
 	if hollow_resonance > 1.0:
 		aegis = maxf(1.0, hollow_resonance * 0.85)
-	var remaining := (maxf(0.0, amount) / aegis) * (0.9 if equipped_wayfarer_armor else 1.0) * defense_buff_mult
+	var remaining := (maxf(0.0, amount) / aegis) * (0.9 if equipped_wayfarer_armor else 1.0) * defense_buff_mult * companion_defense_mult()
 	if shield_points > 0.0:
 		var absorbed := minf(shield_points, remaining)
 		shield_points -= absorbed
@@ -696,7 +718,7 @@ func study_wander_spell(id: String) -> bool:
 
 
 func attack_power() -> float:
-	return float(character()["attack"]) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0) * atk_buff_mult
+	return (float(character()["attack"]) + regional_quest_atk_bonus()) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0) * atk_buff_mult * companion_attack_bonus()
 
 
 func switch_character(index: int) -> void:
@@ -1601,6 +1623,7 @@ func companion_concord_objective() -> String:
 func set_veya_following(following: bool) -> bool:
 	if int(guard_story.get("wander_story_stage", 0)) != 4: return false
 	guard_story["veya_following"] = following
+	_sync_active_companion_order("veya", following)
 	save_collection()
 	collection_changed.emit()
 	return true
@@ -1609,6 +1632,7 @@ func set_veya_following(following: bool) -> bool:
 func set_neri_following(following: bool) -> bool:
 	if int(guard_story.get("harbor_stage", 0)) != 3: return false
 	guard_story["neri_following"] = following
+	_sync_active_companion_order("neri", following)
 	save_collection()
 	collection_changed.emit()
 	return true
@@ -1618,9 +1642,401 @@ func set_ilyra_following(following: bool) -> bool:
 	if not bool(guard_story.get("seal_done", false)):
 		return false
 	guard_story["ilyra_following"] = following
+	_sync_active_companion_order("ilyra", following)
 	save_collection()
 	collection_changed.emit()
 	return true
+
+
+func companion_unlocked(id: String) -> bool:
+	match id:
+		"ilyra": return bool(guard_story.get("seal_done", false))
+		"neri": return int(guard_story.get("harbor_stage", 0)) == 3
+		"veya": return int(guard_story.get("wander_story_stage", 0)) == 4
+		"ember", "volt", "prism", "nox", "delve", "aster":
+			return companion_quest_stage(id) == 2
+	return false
+
+
+func companion_bond(id: String) -> int:
+	if id == "ilyra":
+		var b := int(guard_story.get("ilyra_bond", 1 if companion_unlocked("ilyra") else 0))
+		var bonds: Dictionary = guard_story.get("companion_bonds", {})
+		return maxi(b, int(bonds.get("ilyra", 0)))
+	var map: Dictionary = guard_story.get("companion_bonds", {})
+	var base := 2 if companion_unlocked(id) else (1 if companion_quest_stage(id) >= 1 else 0)
+	return clampi(maxi(base, int(map.get(id, 0))), 0, 5)
+
+
+func add_companion_bond(id: String, amount: int = 1) -> int:
+	if not COMPANIONS.DATA.has(id):
+		return 0
+	var prev := companion_bond(id)
+	var next := clampi(maxi(1, prev + amount), 1, 5)
+	var map: Dictionary = guard_story.get("companion_bonds", {})
+	map[id] = next
+	guard_story["companion_bonds"] = map
+	if id == "ilyra":
+		guard_story["ilyra_bond"] = next
+	if prev < 4 and next >= 4:
+		var meta: Dictionary = COMPANIONS.info(id)
+		toast.emit("%s's Gift Awakened! (%s)" % [str(meta.get("name", id)), str(meta.get("gift_name", "Gift"))])
+	save_collection()
+	collection_changed.emit()
+	return next
+
+
+func companion_following(id: String) -> bool:
+	match id:
+		"ilyra": return bool(guard_story.get("ilyra_following", false))
+		"neri": return bool(guard_story.get("neri_following", false)) and int(guard_story.get("harbor_stage", 0)) == 3
+		"veya": return bool(guard_story.get("veya_following", false)) and int(guard_story.get("wander_story_stage", 0)) == 4
+	var list: Array = guard_story.get("companion_following", [])
+	return list.has(id) and companion_unlocked(id)
+
+
+func active_companions() -> Array[String]:
+	var active: Array[String] = []
+	for id in COMPANIONS.ORDER:
+		if companion_following(id):
+			active.append(id)
+	return active
+
+
+func _sync_active_companion_order(id: String, following: bool) -> void:
+	var order: Array = guard_story.get("active_companion_order", [])
+	order.erase(id)
+	if following:
+		order.append(id)
+	guard_story["active_companion_order"] = order
+
+
+func set_companion_following(id: String, following: bool) -> bool:
+	if not COMPANIONS.DATA.has(id) or not companion_unlocked(id):
+		return false
+	if following:
+		var cur := active_companions()
+		if not cur.has(id) and cur.size() >= MAX_ACTIVE_COMPANIONS:
+			var order: Array = guard_story.get("active_companion_order", [])
+			var drop_id := str(order[0]) if not order.is_empty() and cur.has(str(order[0])) else cur[0]
+			_set_companion_flag(drop_id, false)
+			_sync_active_companion_order(drop_id, false)
+	_set_companion_flag(id, following)
+	_sync_active_companion_order(id, following)
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func _set_companion_flag(id: String, following: bool) -> void:
+	match id:
+		"ilyra": guard_story["ilyra_following"] = following
+		"neri": guard_story["neri_following"] = following
+		"veya": guard_story["veya_following"] = following
+		_:
+			var list: Array = guard_story.get("companion_following", [])
+			list.erase(id)
+			if following:
+				list.append(id)
+			guard_story["companion_following"] = list
+
+
+func companion_quest_stage(id: String) -> int:
+	match id:
+		"ilyra":
+			var st := int(guard_story.get("ilyra_arc_stage", 0))
+			return 2 if st == 4 else (1 if st > 0 else 0)
+		"neri":
+			var hs := int(guard_story.get("harbor_stage", 0))
+			return 2 if hs == 3 else (1 if hs > 0 else 0)
+		"veya":
+			var ws := int(guard_story.get("wander_story_stage", 0))
+			return 2 if ws == 4 else (1 if ws > 0 else 0)
+	var quests: Dictionary = guard_story.get("companion_quests", {})
+	return int(quests.get(id, 0))
+
+
+func can_begin_companion_quest(id: String) -> bool:
+	if companion_quest_stage(id) != 0:
+		return false
+	match id:
+		"ember": return bool(guard_story.get("seal_done", false)) or story_memory_count() >= 1
+		"volt": return bool(guard_story.get("seal_done", false)) or waypoints_activated >= 1
+		"prism": return settlement_quest_status("glassheaven", "main", 0) == "done"
+		"nox": return settlement_quest_status("duskhaven", "main", 0) == "done"
+		"delve": return settlement_quest_status("deep", "main", 0) == "done"
+		"aster": return settlement_quest_status("starfall", "main", 0) == "done"
+	return false
+
+
+func companion_quest_ready(id: String) -> bool:
+	if companion_quest_stage(id) != 1:
+		return false
+	match id:
+		"ember": return story_memory_owned("suncrest_roost") or slimes_defeated >= 3 or story_memory_count() >= 2
+		"volt": return waypoints_activated >= 2 or slimes_defeated >= 4 or story_memory_owned("memory_07")
+		"prism": return story_memory_owned("memory_12") or story_memory_owned("memory_13") or story_memory_count() >= 3
+		"nox": return story_memory_owned("memory_22") or story_memory_owned("memory_23") or story_memory_count() >= 3
+		"delve": return story_memory_owned("memory_24") or optional_dungeon_count() >= 1 or story_memory_count() >= 4
+		"aster": return story_memory_owned("memory_16") or sigils_collected >= 2 or story_memory_count() >= 3
+	return false
+
+
+func begin_companion_quest(id: String) -> bool:
+	if not can_begin_companion_quest(id):
+		return false
+	var quests: Dictionary = guard_story.get("companion_quests", {})
+	quests[id] = 1
+	guard_story["companion_quests"] = quests
+	add_companion_bond(id, 1)
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func complete_companion_quest(id: String, choice: String) -> bool:
+	if not companion_quest_ready(id):
+		return false
+	var meta: Dictionary = COMPANIONS.info(id)
+	var valid_choices: Dictionary = meta.get("choices", {})
+	if not valid_choices.has(choice):
+		return false
+	var quests: Dictionary = guard_story.get("companion_quests", {})
+	quests[id] = 2
+	guard_story["companion_quests"] = quests
+	var choices: Dictionary = guard_story.get("companion_choices", {})
+	choices[id] = choice
+	guard_story["companion_choices"] = choices
+	starlight += 40
+	var spell_id := str(meta.get("spell_id", ""))
+	if wander != null and spell_id != "" and not wander.known(spell_id):
+		wander.learn(spell_id)
+		save_wander()
+	var map: Dictionary = guard_story.get("companion_bonds", {})
+	map[id] = maxi(3, int(map.get(id, 0)))
+	guard_story["companion_bonds"] = map
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func companion_quest_objective(id: String) -> String:
+	match id:
+		"ilyra": return ilyra_arc_objective()
+		"neri": return harbor_story_objective()
+		"veya": return wander_story_objective()
+		"ember":
+			match companion_quest_stage(id):
+				0: return "Complete Ilyra's Seal check to earn Ember's trust."
+				1: return "Defeat 3 slimes or recover Suncrest Roost, then resolve Ember's beacon choice."
+				2: return "Completed · Magma Pool unlocked."
+		"volt":
+			match companion_quest_stage(id):
+				0: return "Activate a Waypoint or finish Ilyra's Seal check to begin Volt's watch run."
+				1: return "Activate 2 Waypoints or defeat 4 slimes, then decide Volt's storm-line plan."
+				2: return "Completed · Thunder Call unlocked."
+		"prism":
+			match companion_quest_stage(id):
+				0: return "Complete Prism's main quest in Glassheaven first."
+				1: return "Recover Memory 12/13 (or 3 Hollow memories), then talk to Prism in Glassheaven."
+				2: return "Completed · Prism Beam unlocked."
+		"nox":
+			match companion_quest_stage(id):
+				0: return "Complete Nox's main quest in Duskhaven first."
+				1: return "Recover Memory 22/23 (or 3 Hollow memories), then talk to Nox in Duskhaven."
+				2: return "Completed · Shadow Lantern unlocked."
+		"delve":
+			match companion_quest_stage(id):
+				0: return "Complete Delve's main quest in The Deep first."
+				1: return "Recover Memory 24 or clear an optional Hollow, then talk to Delve in The Deep."
+				2: return "Completed · Iron Bastion unlocked."
+		"aster":
+			match companion_quest_stage(id):
+				0: return "Complete Aster's main quest in Starfall first."
+				1: return "Recover Memory 16 or gather 2 Star Sigils, then talk to Aster in Starfall."
+				2: return "Completed · Star Seekers unlocked."
+	return ""
+
+
+func companion_attack_bonus() -> float:
+	var mult := 1.0
+	var active := active_companions()
+	if active.has("ember"):
+		mult += 0.15 if companion_bond("ember") >= 4 else 0.08
+	if active.has("ember") and active.has("delve"):
+		mult += 0.10
+	return mult
+
+
+func companion_defense_mult() -> float:
+	var mult := 1.0
+	var active := active_companions()
+	if active.has("delve") and companion_bond("delve") >= 4:
+		mult *= 0.88
+	if active.has("ember") and active.has("delve"):
+		mult *= 0.90
+	return mult
+
+
+func companion_light_regen_bonus() -> float:
+	var bonus := 0.0
+	var active := active_companions()
+	if active.has("prism") and companion_bond("prism") >= 4:
+		bonus += 1.2
+	if active.has("aster") and companion_bond("aster") >= 4:
+		bonus += 1.5
+	if active.has("volt") and active.has("aster"):
+		bonus += 0.8
+	return bonus
+
+
+func companion_speed_bonus() -> float:
+	var active := active_companions()
+	if active.has("volt") and companion_bond("volt") >= 4:
+		return 1.12
+	return 1.0
+
+
+func companion_haste_bonus() -> float:
+	var mult := 1.0
+	var active := active_companions()
+	if active.has("neri") and companion_bond("neri") >= 4:
+		mult *= 1.15
+	if active.has("volt") and active.has("aster"):
+		mult *= 1.12
+	return mult
+
+
+func active_companion_synergies() -> Array:
+	return COMPANIONS.synergy_for(active_companions())
+
+
+func regional_quest_status(qid: String) -> String:
+	if SIDE_QUESTS.get_quest(qid).is_empty():
+		return "invalid"
+	var map: Dictionary = guard_story.get("regional_quests", {})
+	return str(map.get(qid, "available"))
+
+
+func regional_quest_unlocked(qid: String) -> bool:
+	var q: Dictionary = SIDE_QUESTS.get_quest(qid)
+	if q.is_empty():
+		return false
+	var pre := str(q.get("prereq", ""))
+	if pre == "":
+		return true
+	if pre.begins_with("main:"):
+		return settlement_quest_status(pre.substr(5), "main", 0) == "done"
+	if pre.begins_with("memories:"):
+		return story_memory_count() >= int(pre.substr(9))
+	return regional_quest_status(pre) == "done"
+
+
+func accept_regional_quest(qid: String) -> bool:
+	if regional_quest_status(qid) != "available" or not regional_quest_unlocked(qid):
+		return false
+	var map: Dictionary = guard_story.get("regional_quests", {})
+	map[qid] = "active"
+	guard_story["regional_quests"] = map
+	var q: Dictionary = SIDE_QUESTS.get_quest(qid)
+	toast.emit("Quest accepted: %s" % str(q.get("title", qid)))
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func advance_regional_quest(qid: String, amount: int = 1, goal: int = 1) -> bool:
+	if regional_quest_status(qid) != "active":
+		return false
+	var steps: Dictionary = guard_story.get("regional_quest_steps", {})
+	var cur := int(steps.get(qid, 0)) + maxi(1, amount)
+	steps[qid] = cur
+	guard_story["regional_quest_steps"] = steps
+	if cur >= maxi(1, goal):
+		var map: Dictionary = guard_story.get("regional_quests", {})
+		map[qid] = "ready"
+		guard_story["regional_quests"] = map
+		var q: Dictionary = SIDE_QUESTS.get_quest(qid)
+		toast.emit("%s ready to claim!" % str(q.get("title", qid)))
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func complete_regional_quest(qid: String) -> bool:
+	if regional_quest_status(qid) != "ready":
+		return false
+	var q: Dictionary = SIDE_QUESTS.get_quest(qid)
+	var map: Dictionary = guard_story.get("regional_quests", {})
+	map[qid] = "done"
+	guard_story["regional_quests"] = map
+	var rk := str(q.get("reward_kind", ""))
+	var ra := str(q.get("reward_arg", ""))
+	match rk:
+		"item":
+			if ra == "Potion":
+				potions += 1
+			elif WISH_ITEMS.has(ra):
+				collectibles[ra] = int(collectibles.get(ra, 0)) + 1
+		"spell_xp":
+			if wander != null and not wander.slots.is_empty():
+				var sid := str(wander.slots[0])
+				if sid != "":
+					wander.grant_mastery_xp(sid, maxi(1, int(ra)) * 12)
+					save_wander()
+		"bond":
+			add_companion_bond(ra, 1)
+		"stat_hp":
+			var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+			bonuses["hp"] = float(bonuses.get("hp", 0.0)) + float(ra)
+			guard_story["regional_bonuses"] = bonuses
+			heal(float(ra))
+		"stat_atk":
+			var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+			bonuses["atk"] = float(bonuses.get("atk", 0.0)) + float(ra)
+			guard_story["regional_bonuses"] = bonuses
+		"stat_light":
+			var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+			bonuses["light"] = float(bonuses.get("light", 0.0)) + float(ra)
+			guard_story["regional_bonuses"] = bonuses
+	var cons: Dictionary = guard_story.get("world_consequences", {})
+	cons[qid] = str(q.get("consequence", ""))
+	guard_story["world_consequences"] = cons
+	toast.emit("Completed %s · %s" % [str(q.get("title", qid)), str(q.get("reward_text", ""))])
+	save_collection()
+	collection_changed.emit()
+	stats_changed.emit()
+	return true
+
+
+func regional_quest_hp_bonus() -> float:
+	var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+	return float(bonuses.get("hp", 0.0))
+
+
+func regional_quest_atk_bonus() -> float:
+	var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+	return float(bonuses.get("atk", 0.0))
+
+
+func regional_quest_light_bonus() -> float:
+	var bonuses: Dictionary = guard_story.get("regional_bonuses", {})
+	return float(bonuses.get("light", 0.0))
+
+
+func regional_completed_count(site_id: String = "") -> int:
+	var map: Dictionary = guard_story.get("regional_quests", {})
+	if site_id == "":
+		var count := 0
+		for k in map:
+			if str(map[k]) == "done":
+				count += 1
+		return count
+	var site_count := 0
+	for q in SIDE_QUESTS.for_site(site_id):
+		if str(map.get(str(q["id"]), "")) == "done":
+			site_count += 1
+	return site_count
 
 
 func inventory_capacity() -> int:

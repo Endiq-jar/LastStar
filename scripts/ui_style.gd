@@ -9,6 +9,7 @@ const ICONS := {
 	"Wardrobe": preload("res://icons/ui/shirt_1.png"),
 	"Profile": preload("res://icons/ui/singleplayer.png"),
 	"Character": preload("res://icons/ui/singleplayer.png"),
+	"Companions": preload("res://icons/ui/singleplayer.png"),
 	"Settings": preload("res://icons/ui/gear.png"),
 	"Shop": preload("res://icons/ui/shoppingCart.png"),
 	"Inventory": preload("res://icons/ui/menuGrid.png"),

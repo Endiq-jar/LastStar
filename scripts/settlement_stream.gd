@@ -100,6 +100,10 @@ func _build_site(site: Dictionary) -> Node3D:
 	add_child(root)
 	var center: Vector2 = site["resolved"]
 	_add_village_ground(root, center)
+	var site_index := 0
+	for index in range(DATA.SITES.size()):
+		if str(DATA.SITES[index]["id"]) == str(site["id"]): site_index = index
+	_add_courtyard_lanterns(root, center, site_index)
 	# A paved, accessible corner keeps the stall away from houses, residents,
 	# quest objects and village entrances; no steps or ramps are introduced.
 	var shop_pos := center + Vector2(40, 40)
@@ -109,9 +113,6 @@ func _build_site(site: Dictionary) -> Node3D:
 	shop.position = Vector3(shop_pos.x, float(_world.call("_height", shop_pos.x, shop_pos.y)), shop_pos.y)
 	root.add_child(shop)
 	var house_slot := 0
-	var site_index := 0
-	for index in range(DATA.SITES.size()):
-		if str(DATA.SITES[index]["id"]) == str(site["id"]): site_index = index
 	for offset in [Vector2(-12, -6), Vector2(12, -6), Vector2(0, 14)]:
 		var p: Vector2 = center + offset
 		var house := _house(site_index, house_slot)
@@ -161,6 +162,10 @@ func _sync_items() -> void:
 func _leader_travelling(id: String) -> bool:
 	if id == "tidefall": return bool(Game.guard_story.get("neri_following", false)) and int(Game.guard_story.get("harbor_stage", 0)) == 3
 	if id == "lunareth": return bool(Game.guard_story.get("veya_following", false)) and int(Game.guard_story.get("wander_story_stage", 0)) == 4
+	if id == "glassheaven": return Game.companion_following("prism")
+	if id == "duskhaven": return Game.companion_following("nox")
+	if id == "deep": return Game.companion_following("delve")
+	if id == "starfall": return Game.companion_following("aster")
 	return false
 
 
@@ -169,7 +174,7 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 	var center: Vector2 = site["resolved"]
 	_sync_story_outcome(id, center, root)
 	_sync_resident_project(id, center, root)
-	if id in ["tidefall", "lunareth"]:
+	if id in ["tidefall", "lunareth", "glassheaven", "duskhaven", "deep", "starfall"]:
 		var leader := root.get_node_or_null("Resident_00")
 		if _leader_travelling(id) and leader != null:
 			root.remove_child(leader)
@@ -406,6 +411,47 @@ func _add_village_ground(root: Node3D, center: Vector2) -> void:
 	ground.position = Vector3(center.x, float(_world.call("_height", center.x, center.y)) + 0.025, center.y)
 	root.add_child(ground)
 
+
+func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> void:
+	var post_mat := StandardMaterial3D.new()
+	post_mat.albedo_color = Color.from_hsv(0.08 + float(site_index % 7) * 0.05, 0.35, 0.38)
+	var lamp_mat := StandardMaterial3D.new()
+	var lamp_col := Color.from_hsv(0.11 + float(site_index % 5) * 0.12, 0.55, 0.95)
+	lamp_mat.albedo_color = lamp_col
+	lamp_mat.emission_enabled = true
+	lamp_mat.emission = lamp_col * 1.15
+	var corners := [Vector2(-16, -16), Vector2(16, -16), Vector2(-16, 16), Vector2(16, 16)]
+	for i in range(corners.size()):
+		var pt: Vector2 = center + corners[i]
+		var holder := Node3D.new()
+		holder.name = "PlazaLantern_%d" % i
+		holder.position = Vector3(pt.x, float(_world.call("_height", pt.x, pt.y)), pt.y)
+		var post := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.08
+		cyl.bottom_radius = 0.12
+		cyl.height = 2.6
+		cyl.radial_segments = 6
+		post.mesh = cyl
+		post.position.y = 1.3
+		post.material_override = post_mat
+		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		post.visibility_range_end = 55.0
+		holder.add_child(post)
+		var globe := MeshInstance3D.new()
+		var orb := SphereMesh.new()
+		orb.radius = 0.18
+		orb.height = 0.36
+		orb.radial_segments = 8
+		orb.rings = 4
+		globe.mesh = orb
+		globe.position.y = 2.68
+		globe.material_override = lamp_mat
+		globe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		globe.visibility_range_end = 55.0
+		holder.add_child(globe)
+		root.add_child(holder)
+
 func _part(parent: Node3D, scene: PackedScene, position: Vector3, yaw: float = 0.0) -> void:
 	var part := scene.instantiate() as Node3D
 	part.position = position
@@ -473,6 +519,18 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	floor_mat.albedo_color = Color.from_hsv(0.055 + float(site_index) * 0.003, 0.48 + float(house_slot) * 0.05, 0.36 + float(site_index) * 0.008)
 	floor_mesh.material_override = floor_mat
 	house.add_child(floor_mesh)
+	var trim := MeshInstance3D.new()
+	trim.name = "RegionalFacadeTrim"
+	var trim_box := BoxMesh.new()
+	trim_box.size = Vector3(4.15, 0.18, 4.15)
+	trim.mesh = trim_box
+	trim.position = Vector3(0, 2.95, 0)
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color.from_hsv(float(site_index % 14) / 14.0, 0.48, 0.62)
+	trim.material_override = trim_mat
+	trim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trim.visibility_range_end = 65.0
+	house.add_child(trim)
 	# A few combinations keep the footprint clear. The original bedroom is the
 	# first house; living rooms swap in a couch rather than placing every prop.
 	var variation := (site_index + house_slot) % 3

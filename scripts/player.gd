@@ -628,11 +628,11 @@ func _physics_process(delta: float) -> void:
 	_update_camera_occlusion(delta)
 	_update_contact_shadow()
 
-	_attack_cd = maxf(0.0, _attack_cd - delta * Game.haste_buff_mult)
-	_skill_cd = maxf(0.0, _skill_cd - delta * Game.haste_buff_mult)
+	_attack_cd = maxf(0.0, _attack_cd - delta * Game.haste_buff_mult * Game.companion_haste_bonus())
+	_skill_cd = maxf(0.0, _skill_cd - delta * Game.haste_buff_mult * Game.companion_haste_bonus())
 	Game.tick_combat_buffs(delta)
 	if wander != null:
-		wander.tick(delta, Game.haste_buff_mult)
+		wander.tick(delta, Game.haste_buff_mult * Game.companion_haste_bonus())
 	_combo_reset = maxf(0.0, _combo_reset - delta)
 	if _combo_reset <= 0.0:
 		_attack_combo = 0
@@ -679,9 +679,9 @@ func _physics_process(delta: float) -> void:
 
 	# --- movement ---------------------------------------------------------
 	var sprinting := false
-	var speed := WALK_SPEED * Game.speed_buff_mult
+	var speed := WALK_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
 	if _gliding:
-		speed = GLIDE_SPEED * Game.speed_buff_mult
+		speed = GLIDE_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
 		if Game.stamina > 0.0:
 			Game.drain_stamina(GLIDE_DRAIN * delta)
 			_stamina_regen_hold = 1.1
@@ -690,7 +690,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		sprinting = Input.is_action_pressed("sprint") and input_dir.length() > 0.1 and on_floor
 		if sprinting and Game.stamina > 0.5:
-			speed = SPRINT_SPEED * Game.speed_buff_mult
+			speed = SPRINT_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
 			Game.drain_stamina(SPRINT_DRAIN * delta)
 			_stamina_regen_hold = 0.8
 		else:
@@ -1068,11 +1068,12 @@ func take_damage(amount: float, from: Vector3) -> void:
 		FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1.0, 0.92, 0.55), 1.45)
 		_play_sfx("play_hit")
 		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(from) < 3.6:
-				if foe.has_method("take_stagger"):
-					foe.call("take_stagger", 65.0)
-				if foe.has_method("interrupt_attack"):
-					foe.call("interrupt_attack", 1.8)
+			var f := foe as Node3D
+			if f != null and is_instance_valid(f) and f.global_position.distance_to(from) < 3.6:
+				if f.has_method("take_stagger"):
+					f.call("take_stagger", 65.0)
+				if f.has_method("interrupt_attack"):
+					f.call("interrupt_attack", 1.8)
 		Game.toast.emit("Parried! Guard Counter ready!")
 		return
 	if _dodge_time > 0.0:
@@ -1081,8 +1082,9 @@ func take_damage(amount: float, from: Vector3) -> void:
 	Game.damage(amount)
 	if Game.reflect_ratio > 0.0:
 		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(from) < 1.2 and foe.has_method("take_hit"):
-				foe.call("take_hit", maxf(10.0, amount * Game.reflect_ratio), element_id, get_forward())
+			var f := foe as Node3D
+			if f != null and is_instance_valid(f) and f.global_position.distance_to(from) < 1.2 and f.has_method("take_hit"):
+				f.call("take_hit", maxf(10.0, amount * Game.reflect_ratio), element_id, get_forward())
 				break
 	FX.hit_flash(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1, 0.35, 0.3))
 	var push := (global_position - from)

@@ -39,6 +39,16 @@ static func _append(tool: SurfaceTool, mesh: Mesh, at: Vector3) -> void:
 	tool.append_from(mesh, 0, Transform3D(Basis.IDENTITY, at))
 
 
+static func _shawl(top_r: float, bottom_r: float, h: float, segments: int) -> CylinderMesh:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bottom_r
+	mesh.height = h
+	mesh.radial_segments = segments
+	mesh.rings = 1
+	return mesh
+
+
 static func _make_lod(level: int) -> ArrayMesh:
 	var cloth := SurfaceTool.new()
 	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -51,6 +61,8 @@ static func _make_lod(level: int) -> ArrayMesh:
 		var segments: int = [12, 8, 6][level]
 		var rings: int = [6, 4, 3][level]
 		_append(cloth, _round_body(segments, rings), Vector3(0, 1.04, 0))
+		_append(cloth, _shawl(0.18, 0.33, 0.24, segments), Vector3(0, 1.38, 0))
+		_append(cloth, _shawl(0.22, 0.34, 0.36, segments), Vector3(0, 0.72, 0))
 		_append(skin, _round_head(segments, rings), Vector3(0, 1.75, 0))
 		var limb := _box(Vector3(0.18, 0.55, 0.21))
 		for side in [-1.0, 1.0]:

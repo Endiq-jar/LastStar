@@ -44,6 +44,8 @@ func _process(delta: float) -> void:
 				_support_cooldown = 20.0
 				var gift := 20.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else 14.0
 				Game.add_energy(gift)
+				if Game.companion_bond("neri") >= 4:
+					Game.set_combat_buff("haste", 1.15, 6.0)
 				if bool(Game.guard_story.get("ilyra_following", false)):
 					Game.shield_points = maxf(Game.shield_points, 35.0)
 					Game.stats_changed.emit()

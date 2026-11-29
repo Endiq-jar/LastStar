@@ -3565,6 +3565,8 @@ func _run() -> void:
 			Game.settlement_quests = previous
 	_log("INFO" if quest_box_ok else "FAIL", "quest button and five NPC quests=%s" % str(quest_box_ok))
 
+	await _verify_expansion_systems(world, hud)
+
 	# --- pixel checks -----------------------------------------------------
 	# A headless run has no framebuffer, so this only reports on a real device /
 	# xvfb run. That is fine: the structural checks above still gate CI.
@@ -5341,6 +5343,149 @@ func _image_difference(a: Image, b: Image) -> float:
 			if absf(la - lb) > 0.05:
 				changed += 1
 	return float(changed) / maxf(1.0, float(total))
+
+
+func _verify_expansion_systems(world: Node, hud: Node) -> void:
+	# 1. Wander 112-spell codex, 8 categories, Lv.30 evolution, study & runtime FX
+	var saved_starlight: int = Game.starlight
+	var saved_levels: Dictionary = Game.wander.levels.duplicate(true)
+	var saved_slots: Array = Game.wander.slots.duplicate()
+	var saved_shield: float = Game.shield_points
+	var saved_hp: float = Game.current_hp()
+	var saved_energy: float = Game.energy
+	var saved_story: Dictionary = Game.guard_story.duplicate(true)
+	var saved_potions: int = Game.potions
+	var saved_slimes: int = Game.slimes_defeated
+	var saved_collectibles: Dictionary = Game.collectibles.duplicate(true)
+
+	var wander_ok := Wander.total_catalogue_count() >= 112 and Wander.categories().size() == 8
+	for cat in Wander.categories():
+		wander_ok = wander_ok and Wander.ids_in_category(str(cat)).size() >= 14
+	Game.starlight = maxi(Game.starlight, 200)
+	var study_ok := Game.study_wander_spell("stone_pillar") and Game.wander.known("stone_pillar")
+	Game.wander.grant_mastery_xp("ember_shot", 50000)
+	var evo_ok := Game.wander.is_evolved("ember_shot") and "✦" in Game.wander.display_name("ember_shot")
+	var probe_player := world.get_node_or_null("Player") as CharacterBody3D
+	if probe_player != null:
+		probe_player.call("_on_spell_cast", "stone_pillar", Game.wander.spell("stone_pillar"))
+		probe_player.call("_on_spell_cast", "mist_double", Game.wander.spell("mist_double"))
+		probe_player.call("_on_spell_cast", "orbiting_sigils", Game.wander.spell("orbiting_sigils"))
+		await get_tree().process_frame
+		for tag in ["Construct_stone_pillar", "WanderDecoy"]:
+			var n := world.get_node_or_null(tag)
+			if n != null:
+				n.queue_free()
+		for c in world.get_children():
+			if c.get_script() != null and c.get_script().resource_path == "res://scripts/spell_orbit.gd":
+				c.queue_free()
+	wander_ok = wander_ok and study_ok and evo_ok
+	_log("INFO" if wander_ok else "FAIL", "112-spell Wander codex, 8 categories, Lv.30 evolution, study & runtime=%s" % str(wander_ok))
+
+	# 2. Combat depth (parry -> guard counter, stagger, adaptation, Tier 5 depth & Aegis)
+	var combat_ok := true
+	var opt_designs := load("res://scripts/optional_hollow_designs.gd")
+	if opt_designs != null:
+		var d79: Dictionary = opt_designs.get_design("optional_079")
+		combat_ok = combat_ok and int(d79.get("depth", 0)) >= 96 and opt_designs.ENTRIES[60][0] != opt_designs.ENTRIES[79][0]
+	var warden_script := load("res://scripts/hollow_warden.gd")
+	if warden_script != null and probe_player != null:
+		var w: Node = warden_script.new()
+		world.add_child(w)
+		w.set("global_position", Vector3(0, 750, 0))
+		w.call("take_stagger", 200.0)
+		combat_ok = combat_ok and bool(w.call("is_staggered"))
+		w.set("_staggered", false)
+		for _h in range(3):
+			w.call("take_hit", 10.0, 1, Vector3.FORWARD)
+		combat_ok = combat_ok and int(w.get("_adapted_element")) == 1
+		w.queue_free()
+		probe_player.call("combat_action", "parry")
+		var before_parry_e: float = Game.energy
+		probe_player.call("take_damage", 50.0, probe_player.global_position + Vector3(0, 0, -1))
+		combat_ok = combat_ok and float(probe_player.get("_guard_counter_time")) > 0.0 and Game.energy > before_parry_e
+	var prev_res: float = Game.hollow_resonance
+	Game.hollow_resonance = 15000.0
+	Game.shield_points = 0.0
+	Game.set_hp(Game.max_hp())
+	Game.damage(15000.0)
+	combat_ok = combat_ok and Game.current_hp() > 0.0
+	Game.hollow_resonance = prev_res
+	_log("INFO" if combat_ok else "FAIL", "Combat depth (parry, stagger, adaptation, Resonance Aegis, Tier 5 depth)=%s" % str(combat_ok))
+
+	# 3. 9-Companion Roster, Bonds 1-5, Max-2 Active Limit, Synergies, Quests
+	var comp_cat := load("res://scripts/companion_catalog.gd")
+	var comp_ok := comp_cat != null and comp_cat.ORDER.size() == 9
+	Game.guard_story = {"seal_done": true, "keeper_defeated": true}
+	Game.slimes_defeated = maxi(Game.slimes_defeated, 3)
+	for cid in ["ember", "volt", "prism"]:
+		Game.set_companion_following(cid, true)
+	comp_ok = comp_ok and Game.active_companions().size() <= 2
+	Game.add_companion_bond("ember", 5)
+	comp_ok = comp_ok and Game.companion_bond("ember") == 5
+	comp_ok = comp_ok and world.get_node_or_null("Companion_ember") != null
+	comp_ok = comp_ok and not Game.active_companion_synergies().is_empty()
+	comp_ok = comp_ok and Game.begin_companion_quest("ember") and Game.complete_companion_quest("ember", "kindle")
+	comp_ok = comp_ok and "Ember" in Game.story_ending()
+	_log("INFO" if comp_ok else "FAIL", "9-companion roster, Bond 1-5, Max-2 active, synergies, quests=%s" % str(comp_ok))
+
+	# 4. 168 Regional Side Quests (8 archetypes, prerequisites, non-currency bonuses, consequences)
+	var sq_cat := load("res://scripts/side_quest_catalog.gd")
+	var sq_ok := sq_cat != null and sq_cat.QUESTS.size() == 168 and sq_cat.archetypes().size() == 8
+	var seen_arch := {}
+	for q in sq_cat.QUESTS:
+		seen_arch[str(q.get("archetype", ""))] = true
+	sq_ok = sq_ok and seen_arch.size() == 8 and sq_cat.for_site("ashvale").size() == 12
+	sq_ok = sq_ok and Game.regional_quest_unlocked("ashvale_sq_00") and not Game.regional_quest_unlocked("ashvale_sq_04")
+	var baseline_hp := Game.max_hp()
+	sq_ok = sq_ok and Game.accept_regional_quest("ashvale_sq_00")
+	Game.advance_regional_quest("ashvale_sq_00", 1, 1)
+	sq_ok = sq_ok and Game.complete_regional_quest("ashvale_sq_00")
+	sq_ok = sq_ok and Game.regional_quest_unlocked("ashvale_sq_04")
+	sq_ok = sq_ok and Game.accept_regional_quest("ashvale_sq_04")
+	Game.advance_regional_quest("ashvale_sq_04", 1, 1)
+	sq_ok = sq_ok and Game.complete_regional_quest("ashvale_sq_04")
+	sq_ok = sq_ok and Game.regional_quest_status("ashvale_sq_04") == "done" and Game.max_hp() > baseline_hp
+	var cons: Dictionary = Game.guard_story.get("world_consequences", {})
+	sq_ok = sq_ok and cons.has("ashvale_sq_04")
+	_log("INFO" if sq_ok else "FAIL", "168 regional side quests (8 archetypes, prereqs, bonuses, consequences)=%s" % str(sq_ok))
+
+	# 5. HUD bottom bar & action buttons non-overlap at 1280px+
+	var hud_ok := true
+	if hud != null:
+		var bc := hud.get_node_or_null("Root/BottomCenter") as Control
+		var ac := hud.get_node_or_null("Root/ActionCluster") as Control
+		if bc != null and ac != null:
+			hud_ok = not bc.get_global_rect().intersects(ac.get_global_rect())
+		else:
+			hud_ok = false
+	_log("INFO" if hud_ok else "FAIL", "HUD bottom bar non-overlap=%s" % str(hud_ok))
+
+	# Restore clean baseline probe state
+	Game.starlight = saved_starlight
+	Game.wander.levels = saved_levels
+	Game.wander.slots = saved_slots
+	Game.shield_points = saved_shield
+	Game.energy = saved_energy
+	Game.guard_story = saved_story
+	Game.potions = saved_potions
+	Game.slimes_defeated = saved_slimes
+	Game.collectibles = saved_collectibles
+	Game.set_hp(saved_hp)
+	Game._combat_buff_timers.clear()
+	Game.atk_buff_mult = 1.0
+	Game.defense_buff_mult = 1.0
+	Game.haste_buff_mult = 1.0
+	Game.spell_power_buff_mult = 1.0
+	Game.light_regen_mult = 1.0
+	Game.stamina_cost_mult = 1.0
+	Game.speed_buff_mult = 1.0
+	Game.stagger_buff_mult = 1.0
+	Game.reflect_ratio = 0.0
+	Game.regen_buff_rate = 0.0
+	Game.resonance_bonus_mult = 1.0
+	Game.save_wander()
+	Game.save_collection()
+	Game.collection_changed.emit()
 
 
 func hollow_player_can_continue(world: Node) -> bool:

@@ -43,6 +43,7 @@ func _process(delta: float) -> void:
 	if tick <= 0.0:
 		tick = 0.75
 		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(global_position) <= 3.6:
-				if foe.has_method("take_hit"):
-					foe.call("take_hit", power * 0.5, element, Vector3.ZERO)
+			var f := foe as Node3D
+			if f != null and is_instance_valid(f) and f.global_position.distance_to(global_position) <= 3.6:
+				if f.has_method("take_hit"):
+					f.call("take_hit", power * 0.5, element, Vector3.ZERO)

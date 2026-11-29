@@ -81,9 +81,11 @@ func _process(delta: float) -> void:
 		for enemy in get_tree().get_nodes_in_group("enemy"):
 			if enemy is Node3D and is_instance_valid(enemy) and enemy.global_position.distance_to(player.global_position) < 16.0:
 				_support_cooldown = 18.0
-				var bond := int(Game.guard_story.get("ilyra_bond", 0))
+				var bond := Game.companion_bond("ilyra")
 				var amount := 145.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (125.0 if bond >= 3 else (105.0 if bond >= 2 else 75.0))
 				Game.heal(amount)
+				if bond >= 4:
+					Game.grant_shield(45.0, 8.0)
 				Game.toast.emit("Ilyra's Gift: +%d health" % int(amount))
 				break
 

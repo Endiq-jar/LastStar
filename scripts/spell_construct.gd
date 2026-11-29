@@ -45,12 +45,13 @@ func _process(delta: float) -> void:
 func _pulse_damage(slow: bool) -> void:
 	var hits := 0
 	for foe in get_tree().get_nodes_in_group("enemy"):
-		if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion():
-			if foe.global_position.distance_to(global_position) <= radius:
-				if foe.has_method("take_hit"):
-					foe.call("take_hit", power * (0.55 if evolved else 0.38), element, Vector3.ZERO)
-				if slow and is_instance_valid(foe) and foe.has_method("apply_slow"):
-					foe.call("apply_slow", 1.8)
+		var f := foe as Node3D
+		if f != null and is_instance_valid(f) and not f.is_queued_for_deletion():
+			if f.global_position.distance_to(global_position) <= radius:
+				if f.has_method("take_hit"):
+					f.call("take_hit", power * (0.55 if evolved else 0.38), element, Vector3.ZERO)
+				if slow and is_instance_valid(f) and f.has_method("apply_slow"):
+					f.call("apply_slow", 1.8)
 				hits += 1
 				if behavior == "construct_turret" and hits >= (4 if evolved else 2):
 					break
