@@ -5382,12 +5382,12 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	_log("INFO" if wander_ok else "FAIL", "112-spell Wander codex, 8 categories, Lv.30 evolution, study & runtime=%s" % str(wander_ok))
 
 	# 2. Combat depth (parry -> guard counter, stagger, adaptation, Tier 5 depth & Aegis)
-	var combat_ok := true
-	var opt_designs := load("res://scripts/optional_hollow_designs.gd")
+	var combat_ok: bool = true
+	var opt_designs: GDScript = load("res://scripts/optional_hollow_designs.gd")
 	if opt_designs != null:
 		var d79: Dictionary = opt_designs.get_design("optional_079")
 		combat_ok = combat_ok and int(d79.get("depth", 0)) >= 96 and opt_designs.ENTRIES[60][0] != opt_designs.ENTRIES[79][0]
-	var warden_script := load("res://scripts/hollow_warden.gd")
+	var warden_script: GDScript = load("res://scripts/hollow_warden.gd")
 	if warden_script != null and probe_player != null:
 		var w: Node = warden_script.new()
 		world.add_child(w)
@@ -5399,6 +5399,7 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 			w.call("take_hit", 10.0, 1, Vector3.FORWARD)
 		combat_ok = combat_ok and int(w.get("_adapted_element")) == 1
 		w.queue_free()
+		Game.energy = 20.0
 		probe_player.call("combat_action", "parry")
 		var before_parry_e: float = Game.energy
 		probe_player.call("take_damage", 50.0, probe_player.global_position + Vector3(0, 0, -1))
@@ -5413,8 +5414,8 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	_log("INFO" if combat_ok else "FAIL", "Combat depth (parry, stagger, adaptation, Resonance Aegis, Tier 5 depth)=%s" % str(combat_ok))
 
 	# 3. 9-Companion Roster, Bonds 1-5, Max-2 Active Limit, Synergies, Quests
-	var comp_cat := load("res://scripts/companion_catalog.gd")
-	var comp_ok := comp_cat != null and comp_cat.ORDER.size() == 9
+	var comp_cat: GDScript = load("res://scripts/companion_catalog.gd")
+	var comp_ok: bool = comp_cat != null and comp_cat.ORDER.size() == 9
 	Game.guard_story = {"seal_done": true, "keeper_defeated": true}
 	Game.slimes_defeated = maxi(Game.slimes_defeated, 3)
 	for cid in ["ember", "volt", "prism"]:
@@ -5429,14 +5430,14 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	_log("INFO" if comp_ok else "FAIL", "9-companion roster, Bond 1-5, Max-2 active, synergies, quests=%s" % str(comp_ok))
 
 	# 4. 168 Regional Side Quests (8 archetypes, prerequisites, non-currency bonuses, consequences)
-	var sq_cat := load("res://scripts/side_quest_catalog.gd")
-	var sq_ok := sq_cat != null and sq_cat.QUESTS.size() == 168 and sq_cat.archetypes().size() == 8
-	var seen_arch := {}
+	var sq_cat: GDScript = load("res://scripts/side_quest_catalog.gd")
+	var sq_ok: bool = sq_cat != null and sq_cat.QUESTS.size() == 168 and sq_cat.archetypes().size() == 8
+	var seen_arch: Dictionary = {}
 	for q in sq_cat.QUESTS:
 		seen_arch[str(q.get("archetype", ""))] = true
 	sq_ok = sq_ok and seen_arch.size() == 8 and sq_cat.for_site("ashvale").size() == 12
 	sq_ok = sq_ok and Game.regional_quest_unlocked("ashvale_sq_00") and not Game.regional_quest_unlocked("ashvale_sq_04")
-	var baseline_hp := Game.max_hp()
+	var baseline_hp: float = Game.max_hp()
 	sq_ok = sq_ok and Game.accept_regional_quest("ashvale_sq_00")
 	Game.advance_regional_quest("ashvale_sq_00", 1, 1)
 	sq_ok = sq_ok and Game.complete_regional_quest("ashvale_sq_00")
