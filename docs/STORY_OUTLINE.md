@@ -424,3 +424,12 @@ other rewards; they are not forty new bespoke combat encounters. Both choices
 award the same existing reward once. Already-active and already-found saves
 continue normally; previously completed saves retain completion and do not
 invent a past choice.
+
+## One hundred additional resident stories
+
+Another 100 existing resident side quests across all 14 settlements now have
+individual requests, found-object context, two decisions and saved follow-up
+dialogue, bringing this authored resident-story set to 140. These retain the
+existing nearby-item retrieval and reward systems; they are not 100 newly built
+combat encounters. Old active or found quests can use the new return choices,
+and previously completed quests remain completed without inventing a choice.

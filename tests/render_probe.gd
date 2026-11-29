@@ -1362,7 +1362,7 @@ func _run() -> void:
 	Game.save_collection()
 	_log("INFO" if chronicle_ok else "FAIL", "25 gated story accounts, 14 regional arcs, finale choices and save compatibility=%s" % str(chronicle_ok))
 
-	# Forty authored resident side stories keep original IDs and rewards. Test
+	# 140 authored resident side stories keep original IDs and rewards. Test
 	# every real dialogue branch, one-time completion, old found saves and reload.
 	var resident_stories_before: Dictionary = Game.guard_story.duplicate(true)
 	var resident_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
@@ -1375,7 +1375,7 @@ func _run() -> void:
 	var resident_armor_before: bool = Game.owned_wayfarer_armor
 	Game.guard_story = {}
 	Game.settlement_quests = {}
-	var resident_stories_ok := menu != null and Game.RESIDENT_SIDE_STORIES.STORIES.size() == 40
+	var resident_stories_ok := menu != null and Game.RESIDENT_SIDE_STORIES.STORIES.size() == 140
 	var resident_titles := {}
 	if menu != null:
 		for resident_key in Game.RESIDENT_SIDE_STORIES.STORIES:
@@ -1432,7 +1432,7 @@ func _run() -> void:
 	Game.owned_wayfarer_armor = resident_armor_before
 	Game.save_collection()
 	Game.collection_changed.emit()
-	_log("INFO" if resident_stories_ok else "FAIL", "40 resident stories, 80 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
+	_log("INFO" if resident_stories_ok else "FAIL", "140 resident stories, 280 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
 
 	# Optional companion quest: real memorial interaction, prerequisites, both
 	# decisions, once-only reward, older clears and save persistence.
