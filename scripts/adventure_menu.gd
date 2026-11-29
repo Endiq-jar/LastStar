@@ -341,6 +341,11 @@ func _use_potion() -> void:
 func _quests() -> void:
 	_line("STAR GUARD JOURNAL", 23, UI.ACCENT)
 	var story := Game.guard_story
+	if int(story.get("concord_stage", 0)) == 1:
+		_line("Ilyra: I used to believe protecting someone meant deciding for them. When my patrol disappeared, I would not admit I needed help. Neri hears threats I cannot see; Veya notices patterns I miss. I can hold a ward open, but only if I trust their warning.")
+		_action("Ask Ilyra to share her ward pattern", _hear_concord_ilyra)
+	elif int(story.get("concord_stage", 0)) == 4:
+		_line("Ilyra: When Neri calls and Veya reads the rhythm, I no longer have to guess where to hold the ward. Thank you for making room for all three of us to learn.")
 	if not bool(story.get("seal_accepted", false)):
 		_line("Main · A Light Remembered: speak with Star Guard Ilyra in Ashvale.")
 	elif bool(story.get("seal_done", false)):
@@ -352,6 +357,8 @@ func _quests() -> void:
 	if bool(story.get("memory_accepted", false)):
 		var memory_status := "Completed · choice: %s" % str(story.get("memory_choice", "")) if bool(story.get("memory_done", false)) else ("Return the fragment to Ilyra" if bool(story.get("memory_found", false)) else "Defeat the Warden, then recover the fragment from the chest")
 		_line("Main · A Memory in the Hollow: %s" % memory_status)
+	var concord_objective: String = Game.companion_concord_objective()
+	if not concord_objective.is_empty(): _line("Companions · Three Voices, One Ward: " + concord_objective)
 	var ilyra_objective: String = Game.ilyra_arc_objective()
 	if not ilyra_objective.is_empty(): _line("Companion · The Names We Carry: " + ilyra_objective)
 	var raven_objective: String = Game.raven_signal_objective()
@@ -924,6 +931,19 @@ func _settlement_dialogue() -> void:
 					_action("Practise guided evacuations · learn Watchfire", _finish_watch_story.bind("evacuation"))
 				3:
 					_line("Bryn: The pass patrols now travel in pairs and report to the village. No one has to hold the rear alone." if str(Game.guard_story.get("watch_choice", "")) == "patrol" else "Bryn: Every family knows where to meet a guide. We practise leaving together, not just holding the wall.")
+		if dialogue_site_id == "lunareth" and int(Game.guard_story.get("wander_story_stage", 0)) == 4:
+			match int(Game.guard_story.get("concord_stage", 0)):
+				0:
+					if int(Game.guard_story.get("ilyra_arc_stage", 0)) == 4 and int(Game.guard_story.get("harbor_stage", 0)) == 3:
+						_line("Veya: Neri's warning and Ilyra's ward answer different parts of the same danger. I once tried to correct another scholar instead of asking what they meant. This time I want to build a pattern with them, not for them. Will you ask them what they need?")
+						_action("Help the companions · Three Voices, One Ward", _begin_concord)
+				1: _line("Veya: Ask Ilyra how she holds a ward when someone else sees the danger first.")
+				2: _line("Veya: Ilyra's ward needs a warning she can trust. Ask Neri how the crews make a signal clear.")
+				3:
+					_line("Veya: Ilyra can hold the ward; Neri can warn her in time; I can slow the threat while the others move. We have a pattern, but no one person owns it. Should we practise with those who asked first, or teach it openly now?")
+					_action("Practise with the first volunteers · learn Concord Ward", _finish_concord.bind("practice"))
+					_action("Teach the pattern openly · learn Concord Ward", _finish_concord.bind("teach"))
+				4: _line("Veya: We will practise with the first volunteers, listening for what they change before carrying it further." if str(Game.guard_story.get("concord_choice", "")) == "practice" else "Veya: The pattern is open for anyone to learn and adapt. I will record their corrections alongside ours.")
 		if dialogue_site_id == "lunareth":
 			match int(Game.guard_story.get("wander_story_stage", 0)):
 				0:
@@ -953,6 +973,11 @@ func _settlement_dialogue() -> void:
 				_action("Follow Rook's trail", _trace_lost_wander)
 			else:
 				_line("Rook: Complete my survey and recover the Wander's Mark and the Twilight Witness. With both records I can trace the courier's route.")
+		if dialogue_site_id == "tidefall" and int(Game.guard_story.get("concord_stage", 0)) == 2:
+			_line("Neri: A warning is not an order to panic. The crew repeats what they heard so the caller knows it arrived. Ilyra can hold her ward while Veya reads the threat; I will call and wait for their answer.")
+			_action("Ask Neri to share the crew's warning", _hear_concord_neri)
+		elif dialogue_site_id == "tidefall" and int(Game.guard_story.get("concord_stage", 0)) == 4:
+			_line("Neri: Ilyra answers the warning and Veya gives us time. A signal works because someone is there to hear it.")
 		if dialogue_site_id == "tidefall":
 			match int(Game.guard_story.get("harbor_stage", 0)):
 				0:
@@ -1159,6 +1184,26 @@ func _finish_homecoming() -> void:
 		_tab = "Epilogue"
 	else:
 		_status = "Hear the witnesses, resolve the Keeper's memory and return to Ashvale first."
+	_refresh()
+
+
+func _begin_concord() -> void:
+	_status = "Three Voices, One Ward added to your journal." if Game.begin_companion_concord() else "Complete all three companions' personal stories first."
+	_refresh()
+
+
+func _hear_concord_ilyra() -> void:
+	_status = "Ilyra shares her ward pattern. Speak to Neri." if Game.hear_concord_ilyra() else "Ask Veya about the shared pattern first."
+	_refresh()
+
+
+func _hear_concord_neri() -> void:
+	_status = "Neri shares the crew's warning. Return to Veya." if Game.hear_concord_neri() else "Ask Ilyra first."
+	_refresh()
+
+
+func _finish_concord(choice: String) -> void:
+	_status = "The companions' Gifts are strengthened and Concord Ward is learned." if Game.finish_companion_concord(choice) else "Hear both companions first."
 	_refresh()
 
 

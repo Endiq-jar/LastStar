@@ -172,6 +172,12 @@ const CATALOGUE := {
 		"cooldown": 15.0, "power": 0.0, "radius": 0.0, "range": 0.0,
 		"desc": "Raise a small shield and restore stamina; mastery improves both.", "starter": false,
 	},
+	"concord_ward": {
+		"name": "Concord Ward", "category": "Defensive", "element": 2,
+		"color": Color(0.66, 0.83, 1.0), "icon": "arcane", "cost": 28.0,
+		"cooldown": 18.0, "power": 0.0, "radius": 5.0, "range": 0.0,
+		"desc": "Combine a protective ward with a brief slowing pulse against scouts in sight. Bosses resist the slow.", "starter": false,
+	},
 	"dusk_seal": {
 		"name": "Dusk Seal", "category": "Arcane", "element": 2,
 		"color": Color(0.72, 0.55, 0.95), "icon": "arcane", "cost": 26.0,

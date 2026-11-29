@@ -391,3 +391,14 @@ saves. The player chooses rotating sentry responsibility or open community
 drills, earns 70 starlight once, and can inspect the resulting roster. Tamsin
 and the ending remember the choice. This is a small authored puzzle using
 simple low-poly posts, not a replacement for the remaining bespoke side quests.
+
+## Three Voices, One Ward
+
+After completing Ilyra's, Neri's and Veya's personal stories, Veya invites the
+player to help them develop a shared pattern. Ilyra describes learning to trust
+a warning, Neri explains acknowledgement between crews, and Veya asks whether
+to practise with the first volunteers or teach the pattern openly. Both choices
+are saved and change later dialogue and the ending. The quest unlocks Concord
+Ward (a real shield and sight-limited scout slow), strengthens Ilyra's healing,
+Neri's Light recovery and Veya's scout slow, and does not require companions to
+be following while they are consulted. Existing personal-quest flags qualify.

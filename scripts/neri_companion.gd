@@ -42,11 +42,12 @@ func _process(delta: float) -> void:
 		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy.global_position.distance_to(player.global_position) < 16.0:
 			if Game.energy < Game.MAX_ENERGY * 0.8:
 				_support_cooldown = 20.0
-				Game.add_energy(14.0)
+				var gift := 20.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else 14.0
+				Game.add_energy(gift)
 				if bool(Game.guard_story.get("ilyra_following", false)):
 					Game.shield_points = maxf(Game.shield_points, 35.0)
 					Game.stats_changed.emit()
-					Game.toast.emit("Neri and Ilyra: +14 Light and a shared ward")
+					Game.toast.emit("Neri and Ilyra: +%d Light and a shared ward" % int(gift))
 				else:
-					Game.toast.emit("Neri's Gift: +14 Light")
+					Game.toast.emit("Neri's Gift: +%d Light" % int(gift))
 				break

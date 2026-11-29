@@ -238,6 +238,11 @@ func story_ending() -> String:
 			conclusion += " Veya preserves the Wander's message in a public archive, with the families' names withheld until they consent."
 		else:
 			conclusion += " Veya brings the Wander's message to the families first, leaving publication to them."
+	if int(guard_story.get("concord_stage", 0)) == 4:
+		if str(guard_story.get("concord_choice", "")) == "teach":
+			conclusion += " Ilyra, Neri and Veya teach their shared ward openly, with every learner free to adapt it."
+		else:
+			conclusion += " Ilyra, Neri and Veya practise their shared ward with the people who first asked for it, before carrying it further."
 	if bool(guard_story.get("bellwarden_done", false)):
 		conclusion += " Ravenhold remembers the defender who waited at the gate, and Tamsin promises that no rear guard will be left uncounted."
 	if int(guard_story.get("raven_signal_stage", 0)) == 3:
@@ -1348,6 +1353,51 @@ func watch_story_objective() -> String:
 		1: return "Signal the watch north of Frostmere's center and defeat both attackers. If interrupted, signal it again."
 		2: return "Return to Bryn in Frostmere."
 		3: return "Completed · Watchfire learned."
+	return ""
+
+
+# A shared companion quest follows each character's own history. Progress is
+# explicit, one-time and stored in the existing guard_story save dictionary.
+func begin_companion_concord() -> bool:
+	if int(guard_story.get("concord_stage", 0)) != 0 or int(guard_story.get("ilyra_arc_stage", 0)) != 4 or int(guard_story.get("harbor_stage", 0)) != 3 or int(guard_story.get("wander_story_stage", 0)) != 4: return false
+	guard_story["concord_stage"] = 1
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func hear_concord_ilyra() -> bool:
+	if int(guard_story.get("concord_stage", 0)) != 1: return false
+	guard_story["concord_stage"] = 2
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func hear_concord_neri() -> bool:
+	if int(guard_story.get("concord_stage", 0)) != 2: return false
+	guard_story["concord_stage"] = 3
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func finish_companion_concord(choice: String) -> bool:
+	if int(guard_story.get("concord_stage", 0)) != 3 or not ["practice", "teach"].has(choice) or wander == null: return false
+	guard_story["concord_stage"] = 4
+	guard_story["concord_choice"] = choice
+	wander.learn("concord_ward")
+	save_wander()
+	collection_changed.emit()
+	return true
+
+
+func companion_concord_objective() -> String:
+	match int(guard_story.get("concord_stage", 0)):
+		1: return "Ask Ilyra about trusting a warning when you cannot see the danger."
+		2: return "Ask Neri how her crews make sure a warning is understood."
+		3: return "Return to Veya and choose how the companions will share their new pattern."
+		4: return "Completed · Concord Ward learned; all three companion Gifts strengthened."
 	return ""
 
 

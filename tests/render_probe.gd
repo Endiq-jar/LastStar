@@ -1666,6 +1666,94 @@ func _run() -> void:
 	if settlement_manager != null: settlement_manager.call("_update_stream")
 	_log("INFO" if veya_ok else "FAIL", "Veya companion, dialogue identity, Neri synergy and save=%s" % str(veya_ok))
 
+	# Shared companion relationship arc: exercise the dialogue buttons, saved
+	# stages, both endings, learned spell and the actual strengthened Gifts.
+	var concord_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var concord_levels_before: Dictionary = Game.wander.levels.duplicate(true)
+	var concord_position_before: Vector3 = veya_actor.global_position
+	var concord_energy_before: float = Game.energy
+	var concord_shield_before: float = Game.shield_points
+	var concord_hp_before: float = Game.current_hp()
+	Game.guard_story = {}
+	Game.wander.levels.erase("concord_ward")
+	var concord_ok := not Game.begin_companion_concord() and not Game.hear_concord_ilyra() and not Game.hear_concord_neri() and not Game.finish_companion_concord("teach")
+	Game.guard_story["ilyra_arc_stage"] = 4
+	Game.guard_story["harbor_stage"] = 3
+	Game.guard_story["wander_story_stage"] = 4
+	Game.guard_story["seal_done"] = true
+	if menu != null:
+		var concord_steps := [
+			{"site": "lunareth", "button": "Help the companions"},
+			{"site": "", "button": "Ask Ilyra to share"},
+			{"site": "tidefall", "button": "Ask Neri to share"},
+			{"site": "lunareth", "button": "Teach the pattern openly"},
+		]
+		for concord_index in range(concord_steps.size()):
+			var concord_step: Dictionary = concord_steps[concord_index]
+			menu.set("dialogue_site_id", str(concord_step["site"]))
+			menu.set("dialogue_resident_index", 0)
+			menu.call("open_menu", "Dialogue")
+			var concord_body := menu.get("_body") as VBoxContainer
+			var concord_button: Button = null
+			for concord_child in concord_body.get_children():
+				if concord_child is Button and str(concord_step["button"]) in concord_child.text: concord_button = concord_child
+			if concord_button != null:
+				concord_button.pressed.emit()
+				concord_ok = concord_ok and int(Game.guard_story.get("concord_stage", 0)) == concord_index + 1
+				Game.guard_story = {}
+				Game.load_collection()
+				concord_ok = concord_ok and int(Game.guard_story.get("concord_stage", 0)) == concord_index + 1
+			else: concord_ok = false
+			menu.call("close_menu")
+		menu.set("dialogue_site_id", "")
+	else: concord_ok = false
+	concord_ok = concord_ok and Game.wander.known("concord_ward") and Game.wander_levels.has("concord_ward") and not Game.finish_companion_concord("teach")
+	Game.guard_story["keeper_defeated"] = true
+	var concord_teach_ending: String = Game.story_ending()
+	Game.guard_story["concord_stage"] = 3
+	concord_ok = Game.finish_companion_concord("practice") and concord_ok
+	concord_ok = concord_ok and Game.story_ending() != concord_teach_ending and str(Game.guard_story.get("concord_choice", "")) == "practice"
+	Game.guard_story["neri_following"] = true
+	Game.guard_story["veya_following"] = true
+	Game.guard_story["ilyra_following"] = true
+	Game.collection_changed.emit()
+	veya_actor.global_position = Vector3(0, 800, 0)
+	var concord_scout = load("res://scripts/hollow_sentry.gd").new()
+	world.add_child(concord_scout)
+	concord_scout.global_position = Vector3(2, 800, 0)
+	await get_tree().physics_frame
+	Game.shield_points = 0.0
+	veya_actor.call("_on_spell_cast", "concord_ward", Game.wander.spell("concord_ward"))
+	concord_ok = concord_ok and Game.shield_points >= 85.0 and float(concord_scout.get("_slow_remaining")) >= 3.0
+	if neri != null and veya != null:
+		Game.energy = 0.0
+		neri.set("_support_cooldown", 0.0)
+		neri.call("_process", 0.1)
+		concord_ok = concord_ok and Game.energy == 20.0
+		concord_scout.set("_slow_remaining", 0.0)
+		veya.set("_support_cooldown", 0.0)
+		veya.call("_process", 0.1)
+		concord_ok = concord_ok and float(concord_scout.get("_slow_remaining")) >= 6.0
+	else: concord_ok = false
+	var concord_ilyra := world.get_node_or_null("StarGuardIlyra") as Node3D
+	if concord_ilyra != null:
+		Game.set_hp(Game.max_hp() * 0.25)
+		var concord_hp_cast: float = Game.current_hp()
+		concord_ilyra.set("_support_cooldown", 0.0)
+		concord_ilyra.call("_process", 0.1)
+		concord_ok = concord_ok and Game.current_hp() > concord_hp_cast and is_equal_approx(Game.current_hp(), minf(Game.max_hp(), concord_hp_cast + 145.0))
+	else: concord_ok = false
+	concord_scout.queue_free()
+	veya_actor.global_position = concord_position_before
+	Game.guard_story = concord_story_before
+	Game.wander.levels = concord_levels_before
+	Game.energy = concord_energy_before
+	Game.shield_points = concord_shield_before
+	Game.set_hp(concord_hp_before)
+	Game.save_wander()
+	Game.collection_changed.emit()
+	_log("INFO" if concord_ok else "FAIL", "Companion concord dialogue, choices, Gift progression, combined spell and save=%s" % str(concord_ok))
+
 	# Frostmere defense uses a real streamed encounter and retries after respawn.
 	var watch_story_before: Dictionary = Game.guard_story.duplicate(true)
 	var watch_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
