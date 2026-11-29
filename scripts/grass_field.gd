@@ -366,12 +366,12 @@ func _build_chunk(key: Vector2i) -> void:
 				_tried += 1
 				var x := origin_x + (float(gx) + rng.randf()) * cell
 				var z := origin_z + (float(gz) + rng.randf()) * cell
-				var is_blk := (_terrain.has_method("is_path") and _terrain.is_path(x, z)) \
-					or (_terrain.has_method("is_village_ground") and _terrain.is_village_ground(x, z))
+				var is_blk: bool = (_terrain.has_method("is_path") and bool(_terrain.is_path(x, z))) \
+					or (_terrain.has_method("is_village_ground") and bool(_terrain.is_village_ground(x, z)))
 				var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
 					else _terrain.get_height_at(x, z)
-				var slp: float = _terrain.get_slope_at(x, z)
-				var water: bool = _terrain.is_underwater(x, z)
+				var slp: float = float(_terrain.get_slope_at(x, z))
+				var water: bool = bool(_terrain.is_underwater(x, z))
 				if h > 92.0:
 					_rej_height += 1
 				elif slp > 0.78:

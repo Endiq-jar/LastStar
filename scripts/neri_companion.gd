@@ -40,7 +40,7 @@ func _process(delta: float) -> void:
 	if _support_cooldown > 0.0: return
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy.global_position.distance_to(player.global_position) < 16.0:
-			if Game.energy < Game.MAX_ENERGY * 0.8:
+			if Game.energy < Game.max_energy() * 0.8:
 				_support_cooldown = 20.0
 				var gift := 20.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else 14.0
 				Game.add_energy(gift)

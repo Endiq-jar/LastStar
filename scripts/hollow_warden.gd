@@ -32,6 +32,13 @@ var _animation: AnimationPlayer
 var _attack_number := 0
 var max_hp := 1100.0
 var hp := 1100.0
+var max_poise := 160.0
+var poise := 160.0
+var _staggered := false
+var _stagger_timer := 0.0
+var _last_hit_element := -1
+var _repeat_hits := 0
+var _adapted_element := -1
 var phase := 1
 var _player: Node3D
 var _timer := 2.5
@@ -49,12 +56,16 @@ func _ready() -> void:
 	_player = get_tree().get_first_node_in_group("player") as Node3D
 	if is_keeper:
 		max_hp = 4500.0
+		max_poise = 240.0
 	elif is_dragon:
 		max_hp = 1800.0
+		max_poise = 190.0
 	elif is_vault:
 		max_hp = 1550.0
+		max_poise = 175.0
 	max_hp *= clampf(difficulty_scale, 1.0, 1.5) * _power_multiplier
 	hp = max_hp
+	poise = max_poise
 	var collider := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = 0.7
@@ -116,32 +127,51 @@ static func _ring_mesh() -> TorusMesh:
 	return _warning_ring
 
 
+func _active_target() -> Node3D:
+	for node in get_tree().get_nodes_in_group("decoy"):
+		if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
+			var r := float(node.get_meta("taunt_radius", 9.0))
+			if global_position.distance_to(node.global_position) <= r:
+				return node
+	return _player
+
+
 func _physics_process(delta: float) -> void:
 	if _dead or Game.is_paused or not is_instance_valid(_player):
 		return
+	if _staggered:
+		_stagger_timer -= delta
+		if _stagger_timer <= 0.0:
+			_staggered = false
+			poise = max_poise
+			_update_label()
+		return
+	poise = minf(max_poise, poise + delta * 6.0)
 	_timer -= delta
+	var focus := _active_target()
 	if _state == "rest":
-		var toward := _player.global_position - global_position
+		var toward := focus.global_position - global_position
 		toward.y = 0
 		if toward.length() > 3.0:
-			velocity = toward.normalized() * (2.0 if phase == 1 else 2.6)
+			var spd := 2.0 if phase == 1 else (2.6 if phase == 2 else (3.1 if phase == 3 else 3.6))
+			velocity = toward.normalized() * spd
 			_visual.rotation.y = lerp_angle(_visual.rotation.y, atan2(toward.x, toward.z), 6.0 * delta)
 			_play_animation("Fast_Flying" if is_dragon else "Walk")
 			move_and_slide()
 		else:
 			_play_animation("Flying_Idle" if is_dragon else "Idle")
-		if _timer <= 0.0 and _can_target(15.0):
+		if _timer <= 0.0 and _can_target(15.0, focus):
 			_state = "warning"
-			_timer = 1.6 if phase == 1 else (1.0 if is_keeper and phase >= 3 else (1.15 if is_vault else 1.25))
+			_timer = 1.6 if phase == 1 else (0.95 if phase >= 4 else (1.05 if phase == 3 else (1.15 if is_vault else 1.25)))
 			_attack_number += 1
-			var targeted := phase == 1 or ((is_vault or is_dragon or is_keeper) and _attack_number % 2 == 0)
+			var targeted := phase == 1 or ((is_vault or is_dragon or is_keeper or phase >= 3) and _attack_number % 2 == 0)
 			_attack_kind = _choose_attack(_attack_number, phase)
-			_radius = 3.8 if is_keeper and phase >= 3 and not targeted else (3.4 if is_dragon and phase >= 2 and not targeted else 2.6)
+			_radius = 4.0 if (phase >= 3 and not targeted) else (3.4 if is_dragon and phase >= 2 and not targeted else 2.6)
 			_play_animation("Headbutt" if is_dragon else "Punch")
 			_warning.scale = Vector3.ONE
 			if _attack_kind == "line":
 				_line_origin = global_position
-				_line_direction = _player.global_position - _line_origin
+				_line_direction = focus.global_position - _line_origin
 				_line_direction.y = 0
 				if _line_direction.length_squared() < 0.01: _line_direction = Vector3.FORWARD
 				_line_direction = _line_direction.normalized()
@@ -149,7 +179,7 @@ func _physics_process(delta: float) -> void:
 				_target.y = global_position.y + 0.08
 				_warning.mesh = _line_mesh()
 				_warning.rotation.y = atan2(_line_direction.x, _line_direction.z)
-				_timer = 1.25 if is_keeper and phase >= 4 else 1.45 # Readable committed wind-up.
+				_timer = 1.25 if (is_keeper or phase >= 4) and phase >= 4 else 1.45 # Readable committed wind-up.
 				Game.toast.emit("%s: star slash — dodge sideways!" % _boss_name())
 			elif _attack_kind == "ring":
 				# A flat annulus leaves safe space inside and outside its visible band.
@@ -162,7 +192,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				_warning.mesh = _disc_mesh(_radius)
 				_warning.rotation.y = 0.0
-				_target = _player.global_position if targeted else global_position
+				_target = focus.global_position if targeted else global_position
 				_target.y = global_position.y + 0.08
 				Game.toast.emit("%s: %s — dodge the red circle!" % [_boss_name(), "strike" if targeted else "shockwave"])
 			if is_instance_valid(_warning):
@@ -182,14 +212,21 @@ func _physics_process(delta: float) -> void:
 			var across := absf(offset.x * _line_direction.z - offset.z * _line_direction.x)
 			hit = along >= 0.0 and along <= LINE_LENGTH and across < LINE_HALF_WIDTH
 		if hit and absf(_player.global_position.y - _target.y) < 2.5:
-			_player.call("take_damage", Game.max_hp() * (0.22 if phase == 1 else 0.28) * _power_multiplier, global_position)
+			_player.call("take_damage", Game.max_hp() * (0.22 if phase == 1 else (0.28 if phase <= 3 else 0.34)) * _power_multiplier, global_position)
 		_state = "rest"
-		_timer = 2.4 if phase == 1 else (1.45 if is_keeper and phase >= 4 else 1.8)
+		_timer = 2.4 if phase == 1 else (1.35 if phase >= 4 else (1.55 if phase == 3 else 1.8))
 
 
 
 func _choose_attack(number: int, current_phase: int) -> String:
 	if current_phase < 2: return "circle"
+	if _adapted_element >= 0 and number % 2 == 1:
+		return "ring" if _attack_kind != "ring" else "line"
+	if current_phase >= 4:
+		match number % 3:
+			0: return "line"
+			1: return "ring"
+			_: return "circle"
 	match attack_profile:
 		"slash":
 			if number % 2 == 0: return "line"
@@ -206,16 +243,62 @@ func _choose_attack(number: int, current_phase: int) -> String:
 	return "circle"
 
 
-func take_hit(power: float, _element: int, _direction: Vector3) -> void:
+func is_staggered() -> bool:
+	return _staggered
+
+
+func take_stagger(amount: float) -> void:
+	if _dead or _staggered: return
+	poise = maxf(0.0, poise - maxf(amount, 0.0))
+	if poise <= 0.0:
+		_staggered = true
+		_stagger_timer = 3.0
+		interrupt_attack(1.8)
+		Game.toast.emit("%s STAGGERED! Weak point exposed!" % _boss_name())
+	_update_label()
+
+
+func interrupt_attack(recovery: float) -> void:
 	if _dead: return
-	hp = maxf(0.0, hp - maxf(power, 0.0))
+	_state = "rest"
+	_timer = maxf(_timer, recovery)
+	if is_instance_valid(_warning): _warning.visible = false
+	_play_animation("Idle" if is_dragon == false else "Flying_Idle")
+
+
+func take_hit(power: float, element: int, direction: Vector3) -> void:
+	if _dead: return
+	var final_power := maxf(power, 0.0)
+	if direction.length_squared() > 0.001:
+		if _staggered:
+			final_power *= 1.65
+		else:
+			var facing := Vector3(sin(_visual.rotation.y), 0.0, cos(_visual.rotation.y))
+			if direction.normalized().dot(facing) > 0.25:
+				final_power *= 1.45
+		if element == _last_hit_element:
+			_repeat_hits += 1
+			if _repeat_hits >= 3 and _adapted_element != element:
+				_adapted_element = element
+				Game.toast.emit("%s adapts — switch elements or break poise!" % _boss_name())
+		else:
+			if _adapted_element >= 0 and element != _adapted_element:
+				final_power *= 1.25
+				_adapted_element = -1
+			_last_hit_element = element
+			_repeat_hits = 1
+		if _adapted_element == element:
+			final_power *= 0.72
+	hp = maxf(0.0, hp - final_power)
 	var next_phase := 1
 	if is_keeper:
 		if hp <= max_hp * 0.25: next_phase = 4
 		elif hp <= max_hp * 0.5: next_phase = 3
 		elif hp <= max_hp * 0.75: next_phase = 2
-	elif hp <= max_hp * 0.5:
-		next_phase = 2
+	else:
+		if hp <= max_hp * 0.22: next_phase = 4
+		elif hp <= max_hp * 0.45: next_phase = 3
+		elif hp <= max_hp * 0.75: next_phase = 2
 	if next_phase > phase:
 		phase = next_phase
 		if is_keeper:
@@ -234,7 +317,8 @@ func take_combined_hit(power: float, first: int, _second: int, direction: Vector
 
 
 func _update_label() -> void:
-	_label.text = "%s · Phase %d\n%d / %d" % [_boss_name(), phase, int(hp), int(max_hp)]
+	var tag := " [STAGGERED]" if _staggered else (" [ADAPTED]" if _adapted_element >= 0 else "")
+	_label.text = "%s · Phase %d%s\n%d / %d" % [_boss_name(), phase, tag, int(hp), int(max_hp)]
 
 
 func _play_animation(part: String) -> void:
@@ -254,10 +338,11 @@ func _boss_name() -> String:
 	return "Vault Sentinel" if is_vault else "Hollow Warden"
 
 
-func _can_target(reach: float) -> bool:
-	if not is_instance_valid(_player): return false
+func _can_target(reach: float, focus: Node3D = null) -> bool:
+	var tgt := focus if is_instance_valid(focus) else _player
+	if not is_instance_valid(tgt): return false
 	var origin := global_position + Vector3(0, 1.0, 0)
-	var target := _player.global_position + Vector3(0, 1.0, 0)
+	var target := tgt.global_position + Vector3(0, 1.0, 0)
 	if origin.distance_to(target) > reach: return false
 	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
 	ray.exclude = [get_rid()]

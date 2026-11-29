@@ -102,6 +102,20 @@ var energy: float = 0.0
 var stamina: float = MAX_STAMINA
 var shield_points: float = 0.0
 
+var atk_buff_mult := 1.0
+var defense_buff_mult := 1.0
+var haste_buff_mult := 1.0
+var spell_power_buff_mult := 1.0
+var light_regen_mult := 1.0
+var stamina_cost_mult := 1.0
+var speed_buff_mult := 1.0
+var stagger_buff_mult := 1.0
+var reflect_ratio := 0.0
+var regen_buff_rate := 0.0
+var resonance_bonus_mult := 1.0
+var _combat_buff_timers: Dictionary = {}
+var light_regen_hold := 0.0
+
 var sigils_collected: int = 0
 var slimes_defeated: int = 0
 var waypoints_activated: int = 0
@@ -476,7 +490,7 @@ const COSMETIC_NAMES := {"star_pin": "Star hairpin", "moon_pin": "Moon hairpin",
 const BLUEPRINT_ID := "research_0_1_0_0_0"
 const OUTFIT_NAMES := ["Original", "Moonlit blue", "Rose dusk", "Forest traveller", "Sunrise traveller"]
 var camera_sensitivity := 1.0
-const REBIND_ACTIONS := ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "skill", "burst", "party_next", "dodge", "heavy_attack"]
+const REBIND_ACTIONS := ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "skill", "burst", "party_next", "dodge", "heavy_attack", "parry"]
 var _default_keys: Dictionary = {}
 var dropped_items: Dictionary = {}
 var next_drop_id := 1
@@ -507,6 +521,19 @@ func reset_run() -> void:
 	energy = 25.0
 	stamina = MAX_STAMINA
 	shield_points = 0.0
+	atk_buff_mult = 1.0
+	defense_buff_mult = 1.0
+	haste_buff_mult = 1.0
+	spell_power_buff_mult = 1.0
+	light_regen_mult = 1.0
+	stamina_cost_mult = 1.0
+	speed_buff_mult = 1.0
+	stagger_buff_mult = 1.0
+	reflect_ratio = 0.0
+	regen_buff_rate = 0.0
+	resonance_bonus_mult = 1.0
+	_combat_buff_timers.clear()
+	light_regen_hold = 0.0
 	sigils_collected = 0
 	slimes_defeated = 0
 	waypoints_activated = 0
@@ -560,8 +587,63 @@ func heal(amount: float) -> void:
 	set_hp(current_hp() + amount)
 
 
+func max_energy() -> float:
+	return MAX_ENERGY + float(maxi(0, character_levels[party_index] - 1)) * 18.0 + float(story_memory_count()) * 6.0
+
+
+func light_regen_rate() -> float:
+	return (2.6 + 0.35 * float(maxi(0, character_levels[party_index] - 1))) * light_regen_mult
+
+
+func set_combat_buff(kind: String, value: float, duration: float) -> void:
+	_combat_buff_timers[kind] = maxf(float(_combat_buff_timers.get(kind, 0.0)), duration)
+	match kind:
+		"atk": atk_buff_mult = maxf(atk_buff_mult, value)
+		"defense": defense_buff_mult = minf(defense_buff_mult, value) if value < 1.0 else maxf(defense_buff_mult, value)
+		"haste": haste_buff_mult = maxf(haste_buff_mult, value)
+		"spell_power": spell_power_buff_mult = maxf(spell_power_buff_mult, value)
+		"light_regen": light_regen_mult = maxf(light_regen_mult, value)
+		"stamina_cost": stamina_cost_mult = minf(stamina_cost_mult, value)
+		"speed": speed_buff_mult = maxf(speed_buff_mult, value)
+		"stagger": stagger_buff_mult = maxf(stagger_buff_mult, value)
+		"reflect": reflect_ratio = maxf(reflect_ratio, value)
+		"regen": regen_buff_rate = maxf(regen_buff_rate, value)
+		"resonance": resonance_bonus_mult = maxf(resonance_bonus_mult, value)
+
+
+func tick_combat_buffs(delta: float) -> void:
+	if is_paused:
+		return
+	light_regen_hold = maxf(0.0, light_regen_hold - delta)
+	if light_regen_hold <= 0.0 and energy < max_energy():
+		add_energy(light_regen_rate() * delta)
+	for kind in _combat_buff_timers.keys():
+		var left := float(_combat_buff_timers[kind]) - delta
+		if left <= 0.0:
+			_combat_buff_timers.erase(kind)
+			match str(kind):
+				"atk": atk_buff_mult = 1.0
+				"defense": defense_buff_mult = 1.0
+				"haste": haste_buff_mult = 1.0
+				"spell_power": spell_power_buff_mult = 1.0
+				"light_regen": light_regen_mult = 1.0
+				"stamina_cost": stamina_cost_mult = 1.0
+				"speed": speed_buff_mult = 1.0
+				"stagger": stagger_buff_mult = 1.0
+				"reflect": reflect_ratio = 0.0
+				"regen": regen_buff_rate = 0.0
+				"resonance": resonance_bonus_mult = 1.0
+		else:
+			_combat_buff_timers[kind] = left
+	if regen_buff_rate > 0.0 and current_hp() < max_hp():
+		heal(regen_buff_rate * delta)
+
+
 func damage(amount: float) -> void:
-	var remaining := maxf(0.0, amount) * (0.9 if equipped_wayfarer_armor else 1.0)
+	var aegis := 1.0
+	if hollow_resonance > 1.0:
+		aegis = maxf(1.0, hollow_resonance * 0.85)
+	var remaining := (maxf(0.0, amount) / aegis) * (0.9 if equipped_wayfarer_armor else 1.0) * defense_buff_mult
 	if shield_points > 0.0:
 		var absorbed := minf(shield_points, remaining)
 		shield_points -= absorbed
@@ -577,25 +659,44 @@ func add_stamina(amount: float) -> void:
 
 
 func drain_stamina(amount: float) -> void:
-	stamina = clampf(stamina - amount, 0.0, MAX_STAMINA)
+	stamina = clampf(stamina - amount * stamina_cost_mult, 0.0, MAX_STAMINA)
 	emit_signal("stats_changed")
 
 
 func add_energy(amount: float) -> void:
-	energy = clampf(energy + amount, 0.0, MAX_ENERGY)
+	energy = clampf(energy + amount, 0.0, max_energy())
 	emit_signal("stats_changed")
 
 
 func spend_energy(amount: float) -> bool:
 	if energy + 0.001 < amount:
 		return false
-	energy = clampf(energy - amount, 0.0, MAX_ENERGY)
+	energy = clampf(energy - amount, 0.0, max_energy())
+	light_regen_hold = 1.0
 	emit_signal("stats_changed")
 	return true
 
 
+func study_wander_spell(id: String) -> bool:
+	if wander == null or wander.known(id):
+		return false
+	var data := wander.spell(id)
+	if data.is_empty():
+		return false
+	var cost := maxi(8, int(data.get("study_cost", 12)))
+	if str(data.get("category", "")) == "Forbidden" and story_memory_count() < 3 and not bool(guard_story.get("seal_done", false)):
+		return false
+	if starlight < cost:
+		return false
+	starlight -= cost
+	wander.learn(id)
+	save_wander()
+	collection_changed.emit()
+	return true
+
+
 func attack_power() -> float:
-	return float(character()["attack"]) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0)
+	return float(character()["attack"]) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0) * atk_buff_mult
 
 
 func switch_character(index: int) -> void:
@@ -1754,6 +1855,11 @@ func _setup_game_controls() -> void:
 	# Runtime setup works on desktop and Android Godot controller mappings.
 	_add_key_default("dodge", KEY_C)
 	_add_key_default("heavy_attack", KEY_R)
+	_add_key_default("parry", KEY_V)
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	if not InputMap.action_has_event("parry", rmb):
+		InputMap.action_add_event("parry", rmb)
 	_add_key_default("journal", KEY_J)
 	for i in range(5):
 		_add_key_default("spell_%d" % (i + 1), KEY_1 + i)

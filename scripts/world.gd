@@ -554,15 +554,15 @@ func begin_dungeon_atmosphere(owner: Node, actor: Node3D) -> void:
 	_outdoor_environment = environment.environment
 	var dungeon_env := _outdoor_environment.duplicate() as Environment
 	dungeon_env.background_mode = Environment.BG_COLOR
-	dungeon_env.background_color = Color(0.025, 0.025, 0.045)
+	dungeon_env.background_color = Color(0.015, 0.015, 0.03)
 	dungeon_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	dungeon_env.ambient_light_color = Color(0.34, 0.37, 0.48)
-	dungeon_env.ambient_light_energy = 0.42
+	dungeon_env.ambient_light_color = Color(0.24, 0.25, 0.34)
+	dungeon_env.ambient_light_energy = 0.32
 	dungeon_env.fog_enabled = true
-	dungeon_env.fog_light_color = Color(0.08, 0.09, 0.13)
+	dungeon_env.fog_light_color = Color(0.05, 0.055, 0.09)
 	dungeon_env.fog_density = 0.0
-	dungeon_env.fog_depth_begin = 18.0
-	dungeon_env.fog_depth_end = 75.0
+	dungeon_env.fog_depth_begin = 14.0
+	dungeon_env.fog_depth_end = 60.0
 	dungeon_env.fog_depth_curve = 1.1
 	dungeon_env.fog_aerial_perspective = 0.0
 	dungeon_env.fog_sky_affect = 0.0
@@ -572,9 +572,9 @@ func begin_dungeon_atmosphere(owner: Node, actor: Node3D) -> void:
 	# it avoids a large number of overlapping dynamic lights in the long finale.
 	_dungeon_lantern = OmniLight3D.new()
 	_dungeon_lantern.name = "HollowLantern"
-	_dungeon_lantern.light_color = Color(0.64, 0.72, 1.0)
-	_dungeon_lantern.light_energy = 0.8
-	_dungeon_lantern.omni_range = 14.0
+	_dungeon_lantern.light_color = Color(0.68, 0.74, 1.0)
+	_dungeon_lantern.light_energy = 0.92
+	_dungeon_lantern.omni_range = 15.0
 	_dungeon_lantern.shadow_enabled = false
 	_dungeon_lantern.position = Vector3(0, 2.3, 0)
 	actor.add_child(_dungeon_lantern)

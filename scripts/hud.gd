@@ -251,6 +251,13 @@ func _build() -> void:
 	UI.button(heavy)
 	heavy.pressed.connect(func(): _emit_action("heavy_attack"))
 	navigation.add_child(heavy)
+	var parry := Button.new()
+	parry.name = "ParryButton"
+	parry.text = "Parry"
+	parry.custom_minimum_size = Vector2(78, 42)
+	UI.button(parry)
+	parry.pressed.connect(func(): _emit_action("parry"))
+	navigation.add_child(parry)
 
 	var energy_row := HBoxContainer.new()
 	energy_row.add_theme_constant_override("separation", 8)
@@ -747,6 +754,7 @@ func _process(_delta: float) -> void:
 	if _energy == null or _stamina == null:
 		return
 	if not Game.is_paused:
+		_energy.max_value = Game.max_energy()
 		_energy.value = Game.energy
 		_stamina.value = Game.stamina
 		var player := get_tree().get_first_node_in_group("player")

@@ -29,6 +29,8 @@ var _editor: PanelContainer
 var _editor_list: VBoxContainer
 var _editor_title: Label
 var _editor_slot := -1
+var _editor_cat := "All"
+var _editor_cat_btn: Button
 var _open := false
 var _slot_press: Dictionary = {}
 var _slot_held: Dictionary = {}
@@ -287,6 +289,14 @@ func _build_editor() -> void:
 	_editor_title.add_theme_color_override("font_color", UI.TEXT)
 	v.add_child(_editor_title)
 
+	_editor_cat_btn = Button.new()
+	_editor_cat_btn.text = "Category: All"
+	_editor_cat_btn.custom_minimum_size = Vector2(0, 38)
+	_editor_cat_btn.add_theme_font_size_override("font_size", 15)
+	UI.button(_editor_cat_btn)
+	_editor_cat_btn.pressed.connect(_cycle_editor_category)
+	v.add_child(_editor_cat_btn)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -308,11 +318,20 @@ func _build_editor() -> void:
 	_root.add_child(_editor)
 
 
+func _cycle_editor_category() -> void:
+	var cats: Array = ["All"] + Wander.categories()
+	var idx := (cats.find(_editor_cat) + 1) % cats.size()
+	_editor_cat = str(cats[idx])
+	_open_editor(_editor_slot)
+
+
 func _open_editor(slot_index: int) -> void:
 	if wander == null:
 		return
 	_editor_slot = slot_index
-	_editor_title.text = "Slot %d" % (slot_index + 1)
+	_editor_title.text = "Slot %d (%d / %d spells known)" % [slot_index + 1, wander.known_count(), Wander.total_catalogue_count()]
+	if _editor_cat_btn != null:
+		_editor_cat_btn.text = "Filter: %s (tap to cycle 8 categories)" % _editor_cat
 	for c in _editor_list.get_children():
 		c.queue_free()
 
@@ -323,7 +342,9 @@ func _open_editor(slot_index: int) -> void:
 		if not wander.known(id):
 			continue
 		var data: Dictionary = wander.spell(id)
-		_editor_list.add_child(_editor_row(id, str(data["name"]), data))
+		if _editor_cat != "All" and str(data.get("category", "")) != _editor_cat:
+			continue
+		_editor_list.add_child(_editor_row(id, wander.display_name(id), data))
 	_editor.visible = true
 
 
@@ -332,14 +353,15 @@ func _editor_row(id: String, label: String, data) -> Button:
 	b.custom_minimum_size = Vector2(0, 56)
 	UI.button(b)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_font_size_override("font_size", 17)
 	var equipped_here: bool = id != "" and wander.equipped_at(_editor_slot) == id
-	b.text = "   %s%s" % [label, "  ✓" if equipped_here else ""]
+	b.text = "     %s%s" % [label, "  ✓" if equipped_here else ""]
 	if data is Dictionary:
+		b.text += "  [%s · Lv.%d]" % [str(data.get("category", "")), wander.level_of(id)]
 		if wander.equipped_at(_editor_slot) != id and _find_slot(id) >= 0:
-			b.text += "   (slot %d)" % (_find_slot(id) + 1)
-		b.tooltip_text = "%s\n%s\nLight %d · cooldown %.1fs · Lv.%d" % [
-			data["name"], data.get("desc", ""), int(data["cost"]),
+			b.text += " (slot %d)" % (_find_slot(id) + 1)
+		b.tooltip_text = "%s [%s]\n%s\nLight %d · cooldown %.1fs · Lv.%d" % [
+			wander.display_name(id), str(data.get("category", "")), data.get("desc", ""), int(data["cost"]),
 			float(data["cooldown"]), wander.level_of(id)]
 		b.tooltip_text += "\n" + wander.mastery_hint(id)
 	if id == "":

@@ -5,6 +5,7 @@ extends CharacterBody3D
 
 const CharacterBuilder := preload("res://scripts/character_builder.gd")
 const FX := preload("res://scripts/fx.gd")
+const SpellEffects := preload("res://scripts/spell_effects.gd")
 
 const WALK_SPEED := 6.4
 const SPRINT_SPEED := 10.8
@@ -82,11 +83,17 @@ const CHARACTER_SOLE_Y := 0.05
 var _dodge_time := 0.0
 var _dodge_cooldown := 0.0
 var _dodge_direction := Vector3.ZERO
+var _parry_time := 0.0
+var _parry_cooldown := 0.0
+var _guard_counter_time := 0.0
+var _heavy_charging := false
+var _heavy_charge_time := 0.0
 var _attack_cd := 0.0
 var _skill_cd := 0.0
 var _attack_combo := 0
 var _combo_reset := 0.0
 var _diving := false
+var _plunge_start_y := 0.0
 var _spawn_origin := Vector3.ZERO
 var _trail_timer := 0.0
 
@@ -541,8 +548,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		combat_action("attack")
 	if event.is_action_pressed("dodge"):
 		combat_action("dodge")
+	if event.is_action_pressed("parry"):
+		combat_action("parry")
 	if event.is_action_pressed("heavy_attack"):
-		combat_action("heavy_attack")
+		_heavy_charging = true
+		_heavy_charge_time = 0.0
+	if event.is_action_released("heavy_attack") and _heavy_charging:
+		_heavy_charging = false
+		if _heavy_charge_time >= 0.35:
+			combat_action("charged_attack")
+		else:
+			combat_action("heavy_attack")
 	if event.is_action_pressed("skill"):
 		combat_action("skill")
 	if event.is_action_pressed("burst"):
@@ -562,16 +578,24 @@ func combat_action(action: String) -> void:
 		return
 	match action:
 		"attack":
-			if _gliding:
+			if _gliding or not is_on_floor():
 				_gliding = false
+				if not _diving:
+					_plunge_start_y = global_position.y
 				_diving = true
-				velocity.y = -30.0
+				velocity.y = -32.0
 			else:
 				_do_attack()
 		"dodge":
 			_dodge()
+		"parry":
+			_parry()
 		"heavy_attack":
-			_do_attack(true)
+			_do_attack(true, 0.0)
+		"charged_attack":
+			_do_attack(true, clampf(_heavy_charge_time, 0.4, 0.85))
+		"finisher":
+			_do_finisher()
 		"skill":
 			_do_skill()
 		"burst":
@@ -590,16 +614,25 @@ func _physics_process(delta: float) -> void:
 			_target_pitch = clampf(_target_pitch - look.y * 2.3 * Game.camera_sensitivity * delta, -1.15, 0.62)
 	_dodge_time = maxf(0.0, _dodge_time - delta)
 	_dodge_cooldown = maxf(0.0, _dodge_cooldown - delta)
+	_parry_time = maxf(0.0, _parry_time - delta)
+	_parry_cooldown = maxf(0.0, _parry_cooldown - delta)
+	_guard_counter_time = maxf(0.0, _guard_counter_time - delta)
+	if _heavy_charging:
+		_heavy_charge_time += delta
+		if _heavy_charge_time >= 0.85:
+			_heavy_charging = false
+			combat_action("charged_attack")
 	_yaw = lerp_angle(_yaw, _target_yaw, 1.0 - exp(-16.0 * delta))
 	_pitch = lerpf(_pitch, _target_pitch, 1.0 - exp(-16.0 * delta))
 	_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
 	_update_camera_occlusion(delta)
 	_update_contact_shadow()
 
-	_attack_cd = maxf(0.0, _attack_cd - delta)
-	_skill_cd = maxf(0.0, _skill_cd - delta)
+	_attack_cd = maxf(0.0, _attack_cd - delta * Game.haste_buff_mult)
+	_skill_cd = maxf(0.0, _skill_cd - delta * Game.haste_buff_mult)
+	Game.tick_combat_buffs(delta)
 	if wander != null:
-		wander.tick(delta)
+		wander.tick(delta, Game.haste_buff_mult)
 	_combo_reset = maxf(0.0, _combo_reset - delta)
 	if _combo_reset <= 0.0:
 		_attack_combo = 0
@@ -646,9 +679,9 @@ func _physics_process(delta: float) -> void:
 
 	# --- movement ---------------------------------------------------------
 	var sprinting := false
-	var speed := WALK_SPEED
+	var speed := WALK_SPEED * Game.speed_buff_mult
 	if _gliding:
-		speed = GLIDE_SPEED
+		speed = GLIDE_SPEED * Game.speed_buff_mult
 		if Game.stamina > 0.0:
 			Game.drain_stamina(GLIDE_DRAIN * delta)
 			_stamina_regen_hold = 1.1
@@ -657,7 +690,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		sprinting = Input.is_action_pressed("sprint") and input_dir.length() > 0.1 and on_floor
 		if sprinting and Game.stamina > 0.5:
-			speed = SPRINT_SPEED
+			speed = SPRINT_SPEED * Game.speed_buff_mult
 			Game.drain_stamina(SPRINT_DRAIN * delta)
 			_stamina_regen_hold = 0.8
 		else:
@@ -819,41 +852,104 @@ func _dodge() -> void:
 	FX.dust_puff(get_parent(), global_position, Color(0.85, 0.9, 1.0, 0.5))
 
 
-func _do_attack(heavy: bool = false) -> void:
+func _parry() -> void:
+	if _parry_cooldown > 0.0 or Game.is_paused:
+		return
+	_parry_time = 0.42
+	_parry_cooldown = 0.85
+	var arm := _rig_part("arm_l")
+	if arm != null:
+		arm.rotation.x = -1.35
+		var tw := create_tween()
+		tw.tween_property(arm, "rotation:x", 0.1, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(0.85, 0.94, 1.0), 0.95)
+
+
+func _do_finisher() -> void:
+	if _attack_cd > 0.0 or Game.is_paused:
+		return
+	var forward := get_forward()
+	var best: Node3D = null
+	var best_d := 4.8
+	for enemy in get_tree().get_nodes_in_group("enemy"):
+		if not is_instance_valid(enemy):
+			continue
+		var foe := enemy as Node3D
+		var d := foe.global_position.distance_to(global_position)
+		if d < best_d and (bool(foe.get("_staggered")) or (foe.has_method("is_staggered") and bool(foe.call("is_staggered"))) or (float(foe.get("hp")) <= float(foe.get("max_hp")) * 0.22)):
+			best_d = d
+			best = foe
+	if best == null:
+		_do_attack(true, 0.5)
+		return
+	_attack_cd = 0.72
+	var power := Game.attack_power() * Game.hollow_resonance * 2.95
+	FX.shockwave(get_parent(), best.global_position, Color(1.0, 0.86, 0.45))
+	FX.slash(get_parent(), best.global_position + Vector3(0, 1.0, 0), forward, Color(1.0, 0.9, 0.55), 2)
+	_play_sfx("play_hit")
+	if best.has_method("take_hit"):
+		best.take_hit(power, element_id, forward)
+	Game.add_energy(12.0)
+	Game.toast.emit("Special Finisher!")
+
+
+func _do_attack(heavy: bool = false, charge_time: float = 0.0) -> void:
 	if _attack_cd > 0.0 or Game.is_paused:
 		return
 	if heavy and Game.stamina < 15.0:
 		return
 	if heavy:
 		Game.drain_stamina(15.0)
-	_attack_cd = 0.85 if heavy else 0.42
+	var is_counter := _guard_counter_time > 0.0
+	var charge_bonus := clampf(charge_time / 0.8, 0.0, 1.0)
+	_attack_cd = (0.78 if charge_bonus > 0.2 else 0.85) if heavy else 0.42
 	_attack_combo = (_attack_combo + 1) % 3
 	_combo_reset = 1.1
 
 	var data: Dictionary = Game.character()
-	var power: float = Game.attack_power() * Game.hollow_resonance * (2.0 if heavy else (1.25 if _attack_combo == 2 else 1.0))
+	var mult := (2.0 + charge_bonus * 1.45) if heavy else (1.25 if _attack_combo == 2 else 1.0)
+	var stagger_amt := (46.0 + charge_bonus * 42.0) if heavy else (22.0 if _attack_combo == 2 else 14.0)
+	if is_counter:
+		_guard_counter_time = 0.0
+		mult = maxf(mult, 2.65)
+		stagger_amt = maxf(stagger_amt, 70.0)
+		Game.toast.emit("Guard Counter!")
+	var power: float = Game.attack_power() * Game.hollow_resonance * mult
 	var forward := get_forward()
 	var hit_center: Vector3 = global_position + forward * 1.45 + Vector3(0, 0.95, 0)
 
-	FX.slash(get_parent(), hit_center, forward, Game.character()["color"], _attack_combo)
+	FX.slash(get_parent(), hit_center, forward, Color(1.0, 0.9, 0.52) if is_counter or charge_bonus > 0.25 else Game.character()["color"], _attack_combo)
+	if charge_bonus > 0.25 or is_counter:
+		FX.shockwave(get_parent(), hit_center, Game.character()["color"])
 
 	var arm := _rig_part("arm_r")
 	arm.rotation.x = -2.3
 	var tw := create_tween()
 	tw.tween_property(arm, "rotation:x", 0.4, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
+	var reach := 3.4 if (heavy or is_counter) else 2.6
+	var hit_finisher := false
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(enemy):
 			continue
-		var to_enemy: Vector3 = (enemy as Node3D).global_position - global_position
-		if to_enemy.length() < 2.6 and to_enemy.normalized().dot(forward) > 0.25:
+		var foe := enemy as Node3D
+		var to_enemy: Vector3 = foe.global_position - global_position
+		if to_enemy.length() < reach and to_enemy.normalized().dot(forward) > 0.25:
 			# Only on a real hit, so the sound is information rather than noise.
 			_play_sfx("play_hit")
+			var hit_power := power
+			if heavy and ((foe.has_method("is_staggered") and bool(foe.call("is_staggered"))) or bool(foe.get("_staggered"))):
+				hit_power *= 1.45
+				hit_finisher = true
+			if enemy.has_method("take_stagger"):
+				enemy.take_stagger(stagger_amt)
 			if enemy.has_method("take_hit"):
-				enemy.take_hit(power, element_id, forward)
+				enemy.take_hit(hit_power, element_id, forward)
+	if hit_finisher:
+		Game.toast.emit("Stagger Finisher!")
 
 	# Melee hits build elemental energy.
-	Game.add_energy(4.0)
+	Game.add_energy(8.0 if is_counter else (6.0 if heavy else 4.0))
 
 
 func _do_skill() -> void:
@@ -896,151 +992,20 @@ func _do_burst() -> void:
 			continue
 		var d: float = (enemy as Node3D).global_position.distance_to(global_position)
 		if d < 11.0 and enemy.has_method("take_hit"):
-			enemy.take_hit(float(data["attack"]) * 3.2 * Game.hollow_resonance, element_id, Vector3.ZERO)
+			var dir := ((enemy as Node3D).global_position - global_position).normalized()
+			if dir.length_squared() < 0.01:
+				dir = get_forward()
+			if enemy.has_method("take_stagger"):
+				enemy.take_stagger(40.0)
+			enemy.take_hit(float(data["attack"]) * 3.2 * Game.hollow_resonance, element_id, dir)
 	Game.toast.emit("%s!" % data["burst_name"])
 
 
 func _on_spell_cast(id: String, data: Dictionary) -> void:
-	## Perform a Wander spell. The wheel has already checked Light and cooldown
-	## and started the timer, so this only has to make the effect happen.
+	## Perform a Wander spell across all 8 categories via SpellEffects.
 	if data.is_empty() or Game.is_paused:
 		return
-	var forward := get_forward()
-	var origin: Vector3 = global_position + Vector3(0.0, 1.1, 0.0)
-	var power: float = float(data.get("power", 1.0)) * float(Game.character()["attack"])
-	# Mastery makes spells hit harder, the way levelling a skill does.
-	var mastery := 1.0
-	if wander != null:
-		mastery = 1.0 + float(wander.level_of(id) - 1) * 0.06
-	power *= mastery * Game.hollow_resonance
-	var element := int(data.get("element", 0))
-	var color: Color = data.get("color", Game.character()["color"])
-	var radius := float(data.get("radius", 0.0))
-	var reach := float(data.get("range", 0.0))
-
-	FX.element_burst(get_parent(), origin + forward * 1.4, color, element)
-	FX.ring_burst(get_parent(), origin, color, 1.4)
-
-	# Defensive mastery produces an actual damage-absorbing shield.
-	if id == "stone_bulwark":
-		Game.shield_points = maxf(Game.shield_points, 120.0 * mastery)
-		Game.toast.emit("Stone Bulwark: %.0f shield" % Game.shield_points)
-		return
-
-	if id == "lantern_pulse":
-		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(global_position) < radius and _spell_has_line_of_sight(origin, foe):
-				if foe.has_method("take_hit"): foe.call("take_hit", power, element, forward)
-				if is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("interrupt_attack"): foe.call("interrupt_attack", 1.0)
-		Game.toast.emit("Lantern Pulse: nearby foes struck and scouts interrupted")
-		return
-
-	if id == "concord_ward":
-		Game.shield_points = maxf(Game.shield_points, 85.0 * mastery)
-		Game.stats_changed.emit()
-		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(global_position) < radius and foe.has_method("apply_slow") and _spell_has_line_of_sight(origin, foe):
-				foe.call("apply_slow", 3.0)
-		Game.toast.emit("Concord Ward: shield raised and nearby scouts slowed")
-		return
-
-	if id == "rootward":
-		Game.shield_points = maxf(Game.shield_points, 50.0 * mastery)
-		Game.stats_changed.emit()
-		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(global_position) < radius and foe.has_method("apply_slow") and _spell_has_line_of_sight(origin, foe):
-				foe.call("apply_slow", 2.0)
-		Game.toast.emit("Rootward: shield raised and nearby scouts slowed")
-		return
-
-	if id == "watchfire":
-		Game.heal(Game.max_hp() * 0.08 * mastery)
-		Game.shield_points = maxf(Game.shield_points, 60.0 * mastery)
-		Game.stats_changed.emit()
-		Game.toast.emit("Watchfire: health and shield restored")
-		return
-	if id == "echo_resonance":
-		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(global_position) < radius and _spell_has_line_of_sight(origin, foe):
-				if foe.has_method("take_hit"): foe.call("take_hit", power, element, forward)
-				if is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("apply_slow"): foe.call("apply_slow", 2.0 + minf(2.0, (mastery - 1.0) * 1.333333))
-		Game.toast.emit("Echo Resonance: nearby foes slowed")
-		return
-	if id == "harbor_light":
-		Game.shield_points = maxf(Game.shield_points, 65.0 * mastery)
-		Game.stamina = minf(Game.MAX_STAMINA, Game.stamina + 20.0 * mastery)
-		Game.stats_changed.emit()
-		Game.toast.emit("Harbor Light: shield and stamina restored")
-		return
-	if id == "tide_remedy":
-		var healed := Game.max_hp() * 0.18 * mastery
-		Game.heal(healed)
-		Game.toast.emit("Tide Remedy: +%.0f health" % healed)
-		return
-	if id == "winter_resolve":
-		Game.stamina = minf(Game.MAX_STAMINA, Game.stamina + 35.0 * mastery)
-		Game.stats_changed.emit()
-		Game.toast.emit("Winter Resolve: stamina restored")
-		return
-	if id == "dusk_seal":
-		for foe in get_tree().get_nodes_in_group("enemy"):
-			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(global_position) < radius and foe.has_method("interrupt_attack") and _spell_has_line_of_sight(origin, foe):
-				foe.call("interrupt_attack", 2.0)
-				foe.call("take_hit", power, element, forward)
-		Game.toast.emit("Dusk Seal interrupts nearby scouts")
-		return
-
-	# Spatial spells relocate the caster instead of dealing damage.
-	if id == "tide_step":
-		var dest := _safe_spatial_destination(forward, minf(reach, 14.0))
-		global_position = dest
-		velocity = Vector3.ZERO
-		FX.sparkle(get_parent(), dest + Vector3(0, 1.0, 0), color)
-		return
-
-	var hit_point: Vector3 = origin + forward * maxf(reach, 2.5)
-	var hit_any := false
-	for enemy in get_tree().get_nodes_in_group("enemy"):
-		if not is_instance_valid(enemy):
-			continue
-		var target := enemy as Node3D
-		if target == null:
-			continue
-		var to_enemy: Vector3 = target.global_position - origin
-		var dist := to_enemy.length()
-		# Cone in front of the caster, widened for area spells.
-		var aim := to_enemy.normalized().dot(forward)
-		var in_cone := aim > 0.45
-		if id.begins_with("research_") and radius > 0.0:
-			in_cone = false
-		var in_area := radius > 0.0 and dist < radius
-		var along := dist < maxf(reach, radius)
-		if (in_cone and along) or in_area:
-			if not _spell_has_line_of_sight(origin, target): continue
-			if data.has("secondary_element") and enemy.has_method("take_combined_hit"):
-				enemy.take_combined_hit(power, element, int(data["secondary_element"]), forward)
-				hit_any = true
-				hit_point = target.global_position
-			elif enemy.has_method("take_hit"):
-				enemy.take_hit(power, element, forward)
-				hit_any = true
-				hit_point = target.global_position
-			if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and wander != null:
-				if id == "frost_shard" and wander.level_of(id) >= 10 and enemy.has_method("apply_slow"):
-					enemy.call("apply_slow", 4.5 if wander.level_of(id) >= 20 else 2.5)
-				elif id == "gale_palm" and wander.level_of(id) >= 15 and enemy.has_method("interrupt_attack"):
-					enemy.call("interrupt_attack", 1.5)
-
-	FX.hit_flash(get_parent(), hit_point, color)
-	if hit_any:
-		Game.add_energy(3.0)
-
-	# Swing the left arm so casting reads on the character model.
-	var arm := _rig_part("arm_l")
-	if arm != null:
-		arm.rotation.x = -2.2
-		var tw := create_tween()
-		tw.tween_property(arm, "rotation:x", 0.2, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	SpellEffects.execute(self, id, data)
 
 
 func _spell_has_line_of_sight(origin: Vector3, target: Node3D) -> bool:
@@ -1078,20 +1043,47 @@ func _safe_spatial_destination(forward: Vector3, distance: float) -> Vector3:
 
 func _plunge_impact() -> void:
 	var pos := global_position
+	var fall := clampf((_plunge_start_y - pos.y) * 0.14, 0.0, 1.2)
+	_plunge_start_y = pos.y
 	FX.shockwave(get_parent(), pos, Game.character()["color"])
 	Game.add_energy(10.0)
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(enemy):
 			continue
 		if (enemy as Node3D).global_position.distance_to(pos) < 6.5 and enemy.has_method("take_hit"):
-			enemy.take_hit(Game.attack_power() * 1.6 * Game.hollow_resonance, element_id, Vector3.ZERO)
+			var dir := ((enemy as Node3D).global_position - pos).normalized()
+			if dir.length_squared() < 0.01:
+				dir = get_forward()
+			if enemy.has_method("take_stagger"):
+				enemy.take_stagger(38.0 + fall * 24.0)
+			enemy.take_hit(Game.attack_power() * (1.6 + fall) * Game.hollow_resonance, element_id, dir)
 
 
 func take_damage(amount: float, from: Vector3) -> void:
+	if _parry_time > 0.0:
+		_parry_time = 0.0
+		_dodge_time = maxf(_dodge_time, 0.7)
+		_guard_counter_time = 2.4
+		Game.add_energy(15.0)
+		FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1.0, 0.92, 0.55), 1.45)
+		_play_sfx("play_hit")
+		for foe in get_tree().get_nodes_in_group("enemy"):
+			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(from) < 3.6:
+				if foe.has_method("take_stagger"):
+					foe.call("take_stagger", 65.0)
+				if foe.has_method("interrupt_attack"):
+					foe.call("interrupt_attack", 1.8)
+		Game.toast.emit("Parried! Guard Counter ready!")
+		return
 	if _dodge_time > 0.0:
 		Game.toast.emit("Dodged!")
 		return
 	Game.damage(amount)
+	if Game.reflect_ratio > 0.0:
+		for foe in get_tree().get_nodes_in_group("enemy"):
+			if foe is Node3D and is_instance_valid(foe) and foe.global_position.distance_to(from) < 1.2 and foe.has_method("take_hit"):
+				foe.call("take_hit", maxf(10.0, amount * Game.reflect_ratio), element_id, get_forward())
+				break
 	FX.hit_flash(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1, 0.35, 0.3))
 	var push := (global_position - from)
 	push.y = 0.0

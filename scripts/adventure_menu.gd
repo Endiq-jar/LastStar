@@ -24,6 +24,7 @@ var _sort_alphabetical := false
 var _binding_action := ""
 var _close_button: Button
 var _wander_slot := 0
+var _wander_category := "All"
 var _research_first := 0
 var _research_second := 1
 var _research_shape := 0
@@ -228,7 +229,7 @@ func _character() -> void:
 	var current := Game.character()
 	_line("%s  ·  %s" % [current["name"], current["title"]], 27, UI.ACCENT)
 	_line("%s   |   Level %d / 10   |   %s" % [current["element"], Game.character_levels[Game.party_index], current["weapon"]])
-	_line("HP %.0f / %.0f     ATK %.1f     Energy %.0f / %.0f" % [Game.current_hp(), Game.max_hp(), Game.attack_power(), Game.energy, Game.MAX_ENERGY])
+	_line("HP %.0f / %.0f     ATK %.1f     Light %.0f / %.0f (%.1f/s)" % [Game.current_hp(), Game.max_hp(), Game.attack_power(), Game.energy, Game.max_energy(), Game.light_regen_rate()])
 	_line("Skill: %s     Burst: %s" % [current["skill_name"], current["burst_name"]])
 	_line("TRAVELLING PARTY", 14, UI.ACCENT)
 	for i in range(Game.PARTY.size()):
@@ -1157,15 +1158,46 @@ func _story() -> void:
 			var elements_ready: bool = Game.research_element_unlocked(_research_first) and Game.research_element_unlocked(_research_second)
 			if not elements_ready: _line("Recover the matching memory before researching this element.")
 			_action("Discover this spell · 10 starlight", _research_spell, elements_ready and Game.starlight >= 10 and not Game.wander.known(recipe))
-		_line("WANDER MASTERY & EQUIPMENT", 18, UI.ACCENT)
+		_line("WANDER CODEX & MASTERY (%d / %d authored · Light %.0f max, +%.1f/s)" % [Game.wander.known_count(), Wander.total_catalogue_count(), Game.max_energy(), Game.light_regen_rate()], 18, UI.ACCENT)
 		var equipped := Game.wander.equipped_at(_wander_slot)
-		var equipped_name: String = str(Game.wander.spell(equipped).get("name", "Empty"))
+		var equipped_name: String = Game.wander.display_name(equipped) if equipped != "" else "Empty"
 		_action("Slot %d: %s · choose another slot" % [_wander_slot + 1, equipped_name], _cycle_wander_slot)
 		_action("Clear this spell slot", _equip_wander.bind(""), equipped != "")
+		_action("Category filter: %s · switch category" % _wander_category, _cycle_wander_category)
 		for id in Game.wander.known_ids():
 			if Game.wander.known(id):
-				_action("%s · Level %d / 30 · equip in slot %d" % [Game.wander.spell(id)["name"], Game.wander.level_of(id), _wander_slot + 1], _equip_wander.bind(id))
-				if id == "frost_shard" or id == "gale_palm": _line(Game.wander.mastery_hint(id))
+				var sdata: Dictionary = Game.wander.spell(id)
+				if _wander_category != "All" and str(sdata.get("category", "")) != _wander_category:
+					continue
+				_action("%s [%s] · Lv %d / 30 · equip in slot %d" % [Game.wander.display_name(id), str(sdata.get("category", "")), Game.wander.level_of(id), _wander_slot + 1], _equip_wander.bind(id))
+				if id == "frost_shard" or id == "gale_palm" or Game.wander.is_evolved(id):
+					_line(Game.wander.mastery_hint(id))
+		_line("STUDY UNLEARNED TOMES (%s)" % _wander_category, 16, UI.ACCENT)
+		for id in Wander.ids_in_category(_wander_category):
+			if not Game.wander.known(id):
+				var sdata: Dictionary = Game.wander.spell(id)
+				var scost := maxi(8, int(sdata.get("study_cost", 12)))
+				var cat := str(sdata.get("category", ""))
+				var forbidden_locked := cat == "Forbidden" and Game.story_memory_count() < 3 and not bool(Game.guard_story.get("seal_done", false))
+				var label := "%s [%s] · %d starlight — %s" % [str(sdata["name"]), cat, scost, str(sdata["desc"])]
+				if forbidden_locked:
+					label += " (requires 3 story memories)"
+				_action(label, _study_wander.bind(id), not forbidden_locked and Game.starlight >= scost)
+
+
+func _cycle_wander_category() -> void:
+	var cats: Array = ["All"] + Wander.categories()
+	var idx := (cats.find(_wander_category) + 1) % cats.size()
+	_wander_category = str(cats[idx])
+	_refresh()
+
+
+func _study_wander(id: String) -> void:
+	if Game.study_wander_spell(id):
+		_status = "Learned %s!" % Game.wander.display_name(id)
+	else:
+		_status = "Unable to learn spell right now."
+	_refresh()
 
 
 func _cycle_research(field: String) -> void:

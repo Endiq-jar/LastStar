@@ -55,6 +55,7 @@ var _attack_timer := 0.0
 var _dead := false
 var _wander_target := Vector3.ZERO
 var _wander_timer := 0.0
+var _slow_remaining := 0.0
 ## True while the entity culler has decided the player cannot see this slime.
 var _view_culled := false
 var _culled_frames := 0
@@ -304,6 +305,7 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	_hop_timer -= delta
 	_attack_timer = maxf(0.0, _attack_timer - delta)
+	_slow_remaining = maxf(0.0, _slow_remaining - delta)
 
 	if not is_on_floor():
 		velocity.y -= 24.0 * delta
@@ -312,11 +314,12 @@ func _physics_process(delta: float) -> void:
 
 	var target := _wander_target
 	var speed := 2.4
-	if _player and is_instance_valid(_player):
-		var d := global_position.distance_to(_player.global_position)
+	var aggro := _active_target()
+	if aggro != null and is_instance_valid(aggro):
+		var d := global_position.distance_to(aggro.global_position)
 		if d < 20.0 and d > 1.2:
-			target = _player.global_position
-			speed = 3.6
+			target = aggro.global_position
+			speed = 2.0 if _slow_remaining > 0.0 else 3.6
 			if _hop_timer <= 0.0 and is_on_floor():
 				_hop_timer = randf_range(0.8, 1.4)
 				velocity.y = 5.5
@@ -359,6 +362,15 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 
+func _active_target() -> Node3D:
+	for node in get_tree().get_nodes_in_group("decoy"):
+		if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
+			var r := float(node.get_meta("taunt_radius", 9.0))
+			if global_position.distance_to(node.global_position) <= r:
+				return node
+	return _player
+
+
 func _pick_wander() -> void:
 	var a := randf() * TAU
 	var r := randf_range(4.0, 14.0)
@@ -372,6 +384,15 @@ func _reaction_multiplier(hit_element: int) -> float:
 	if (hit_element == 0 and element == 1) or (hit_element == 1 and element == 0):
 		return 1.6
 	return 1.25
+
+
+func is_staggered() -> bool:
+	return _slow_remaining > 0.0
+
+
+func take_stagger(amount: float) -> void:
+	if amount >= 25.0:
+		_slow_remaining = maxf(_slow_remaining, 2.0)
 
 
 func take_hit(power: float, hit_element: int, dir: Vector3) -> void:

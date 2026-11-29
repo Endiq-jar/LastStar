@@ -7,6 +7,14 @@ static var _warning_mesh: CylinderMesh
 static var _warning_material: StandardMaterial3D
 var is_orc := false
 var hp := 260.0
+var max_hp := 260.0
+var max_poise := 90.0
+var poise := 90.0
+var _staggered := false
+var _stagger_timer := 0.0
+var _last_hit_element := -1
+var _repeat_hits := 0
+var _adapted_element := -1
 var _power_multiplier := 1.0
 var _player: Node3D
 var _visual: Node3D
@@ -22,6 +30,8 @@ var _dead := false
 
 func _ready() -> void:
 	hp *= _power_multiplier
+	max_hp = hp
+	poise = max_poise
 	add_to_group("enemy")
 	collision_layer = 8
 	collision_mask = 1
@@ -67,12 +77,30 @@ func _ready() -> void:
 	add_child(_warning)
 
 
+func _active_target() -> Node3D:
+	for node in get_tree().get_nodes_in_group("decoy"):
+		if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
+			var r := float(node.get_meta("taunt_radius", 9.0))
+			if global_position.distance_to(node.global_position) <= r:
+				return node
+	return _player
+
+
 func _physics_process(delta: float) -> void:
 	if _dead or Game.is_paused or not is_instance_valid(_player): return
+	if _staggered:
+		_stagger_timer -= delta
+		if _stagger_timer <= 0.0:
+			_staggered = false
+			poise = max_poise
+			_refresh_label()
+		return
+	poise = minf(max_poise, poise + delta * 5.0)
 	_timer -= delta
 	_slow_remaining = maxf(0.0, _slow_remaining - delta)
+	var focus := _active_target()
 	if _state == "rest":
-		var toward := _player.global_position - global_position
+		var toward := focus.global_position - global_position
 		toward.y = 0
 		if toward.length() > 2.5:
 			var move_speed := 1.3 if _slow_remaining > 0.0 else 2.6
@@ -84,8 +112,8 @@ func _physics_process(delta: float) -> void:
 			velocity.z = 0.0
 		velocity.y = maxf(velocity.y - 20.0 * delta, -30.0)
 		move_and_slide()
-		if _timer <= 0.0 and _can_target(10.0):
-			_target = _player.global_position
+		if _timer <= 0.0 and _can_target(10.0, focus):
+			_target = focus.global_position
 			_target.y = global_position.y + 0.08
 			if is_instance_valid(_warning):
 				_warning.global_position = _target
@@ -116,14 +144,54 @@ func interrupt_attack(recovery: float) -> void:
 	_play("Idle" if is_orc else "Flying_Idle")
 
 
-func take_hit(power: float, _element: int, _direction: Vector3) -> void:
+func is_staggered() -> bool:
+	return _staggered
+
+
+func take_stagger(amount: float) -> void:
+	if _dead or _staggered: return
+	poise = maxf(0.0, poise - maxf(0.0, amount))
+	if poise <= 0.0:
+		_staggered = true
+		_stagger_timer = 2.6
+		interrupt_attack(1.6)
+	_refresh_label()
+
+
+func take_hit(power: float, element: int, direction: Vector3) -> void:
 	if _dead: return
-	hp = maxf(0.0, hp - maxf(0.0, power))
-	_label.text = "%s · %d" % ["Vault raider" if is_orc else "Hollow scout", int(hp)]
+	var final_power := maxf(0.0, power)
+	if direction.length_squared() > 0.001:
+		if _staggered:
+			final_power *= 1.65
+		else:
+			var facing := Vector3(sin(_visual.rotation.y), 0.0, cos(_visual.rotation.y))
+			if direction.normalized().dot(facing) > 0.25:
+				final_power *= 1.45
+		if element == _last_hit_element:
+			_repeat_hits += 1
+			if _repeat_hits >= 3:
+				_adapted_element = element
+		else:
+			if _adapted_element >= 0 and element != _adapted_element:
+				final_power *= 1.25
+				_adapted_element = -1
+			_last_hit_element = element
+			_repeat_hits = 1
+		if _adapted_element == element:
+			final_power *= 0.72
+	hp = maxf(0.0, hp - final_power)
+	_refresh_label()
 	if hp <= 0.0:
 		_dead = true
 		defeated.emit()
 		queue_free()
+
+
+func _refresh_label() -> void:
+	if _label == null: return
+	var tag := " · STAGGERED" if _staggered else ""
+	_label.text = "%s · %d%s" % ["Vault raider" if is_orc else "Hollow scout", int(hp), tag]
 
 
 func take_combined_hit(power: float, first: int, _second: int, direction: Vector3) -> void:
@@ -139,10 +207,11 @@ func _play(part: String) -> void:
 			return
 
 
-func _can_target(reach: float) -> bool:
-	if not is_instance_valid(_player): return false
+func _can_target(reach: float, focus: Node3D = null) -> bool:
+	var tgt := focus if is_instance_valid(focus) else _player
+	if not is_instance_valid(tgt): return false
 	var origin := global_position + Vector3(0, 0.8, 0)
-	var target := _player.global_position + Vector3(0, 0.8, 0)
+	var target := tgt.global_position + Vector3(0, 0.8, 0)
 	if origin.distance_to(target) > reach: return false
 	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
 	ray.exclude = [get_rid()]

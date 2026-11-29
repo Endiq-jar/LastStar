@@ -8,7 +8,9 @@ const DESIGNS := preload("res://scripts/story_hollow_designs.gd")
 const OPTIONAL := preload("res://scripts/optional_dungeons.gd")
 const COLUMN := preload("res://assets/dungeon/column.gltf.glb")
 const STORY_DUNGEONS := preload("res://scripts/story_dungeons.gd")
-const FLOOR := preload("res://assets/dungeon/floor_tile_large.gltf.glb")
+const HOLLOW_STONE_SHADER := preload("res://shaders/hollow_stone.gdshader")
+const HOLLOW_STONE_TEXTURE := preload("res://assets/dungeon/hollow_stone.png")
+static var _stone_material: ShaderMaterial
 const WALL := preload("res://assets/dungeon/wall.gltf.glb")
 const DOOR := preload("res://assets/dungeon/wall_doorway.glb")
 const TORCH := preload("res://assets/dungeon/torch_lit.gltf.glb")
@@ -115,26 +117,18 @@ func _enter() -> void:
 	get_parent().add_child(chamber)
 	chamber.global_position = Vector3(entrance.x, ALTITUDE, entrance.z)
 	HORROR_DRESSING.add_to(chamber, [Vector3(-7, 0, -7), Vector3(7, 0, -7), Vector3(-7, 0, 6), Vector3(7, 0, 5)])
-	for x in range(-2, 3):
-		for z in range(-2, 3):
-			var tile := FLOOR.instantiate() as Node3D
-			tile.position = Vector3(x * 4, 0, z * 4)
-			chamber.add_child(tile)
-			var ceiling := FLOOR.instantiate() as Node3D
-			ceiling.position = Vector3(x * 4, 5.0, z * 4)
-			ceiling.rotation.x = PI
-			chamber.add_child(ceiling)
+	_stone_slab(chamber, Vector3(0, -0.20, 0), Vector3(20, 0.4, 20))
+	_stone_slab(chamber, Vector3(0, 5.2, 0), Vector3(20, 0.4, 20))
 	for i in range(-2, 3):
 		for side in [-1, 1]:
-			var wall := WALL.instantiate() as Node3D
+			var wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 			wall.position = Vector3(i * 4, 0, side * 10)
 			chamber.add_child(wall)
 			if not (_design.size() > 0 and int(_design["side"]) == side and i == 0):
-				var side_wall := WALL.instantiate() as Node3D
+				var side_wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 				side_wall.position = Vector3(side * 10, 0, i * 4)
 				side_wall.rotation.y = PI / 2.0
 				chamber.add_child(side_wall)
-	_box(chamber, Vector3(0, -0.20, 0), Vector3(20, 0.4, 20))
 	_box(chamber, Vector3(0, 2, -10), Vector3(20, 4, 0.5))
 	_box(chamber, Vector3(0, 2, 10), Vector3(20, 4, 0.5))
 	for side in [-1, 1]:
@@ -153,7 +147,7 @@ func _enter() -> void:
 		var decoration_count := 2 + int(_optional_entry["slot"]) % 3
 		var column_points := [Vector3(-7, 0, -5), Vector3(7, 0, -5), Vector3(-7, 0, 4), Vector3(7, 0, 4)]
 		for index in range(decoration_count):
-			var column := COLUMN.instantiate() as Node3D
+			var column := _apply_hollow_stone(COLUMN.instantiate() as Node3D)
 			column.position = column_points[index]
 			chamber.add_child(column)
 	var exit_label := Label3D.new()
@@ -193,16 +187,8 @@ func _enter() -> void:
 func _build_story_annex() -> void:
 	var side: int = int(_design["side"])
 	# Open a doorway into a small separately furnished side chamber.
-	for x in [12, 16]:
-		for z in [-4, 0, 4]:
-			var tile := FLOOR.instantiate() as Node3D
-			tile.position = Vector3(side * x, 0, z)
-			chamber.add_child(tile)
-			var ceiling := FLOOR.instantiate() as Node3D
-			ceiling.position = Vector3(side * x, 5, z)
-			ceiling.rotation.x = PI
-			chamber.add_child(ceiling)
-	_box(chamber, Vector3(side * 14, -0.2, 0), Vector3(8, 0.4, 12))
+	_stone_slab(chamber, Vector3(side * 14, -0.2, 0), Vector3(8, 0.4, 12))
+	_stone_slab(chamber, Vector3(side * 14, 5.2, 0), Vector3(8, 0.4, 12))
 	# The annex opens into a deeper room. The two wall segments leave a 4 m doorway.
 	_box(chamber, Vector3(side * 18, 2, -4), Vector3(0.5, 4, 4))
 	_box(chamber, Vector3(side * 18, 2, 4), Vector3(0.5, 4, 4))
@@ -210,16 +196,16 @@ func _build_story_annex() -> void:
 	for z in [-6, 6]:
 		_box(chamber, Vector3(side * 14, 2, z), Vector3(8, 4, 0.5))
 		for x in [12, 16]:
-			var wall := WALL.instantiate() as Node3D
+			var wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 			wall.position = Vector3(side * x, 0, z)
 			chamber.add_child(wall)
 	for z in [-4, 4]:
-		var end_wall := WALL.instantiate() as Node3D
+		var end_wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 		end_wall.position = Vector3(side * 18, 0, z)
 		end_wall.rotation.y = PI / 2.0
 		chamber.add_child(end_wall)
 	for point in _design["columns"]:
-		var column := COLUMN.instantiate() as Node3D
+		var column := _apply_hollow_stone(COLUMN.instantiate() as Node3D)
 		column.position = point
 		chamber.add_child(column)
 	for index in range(2):
@@ -254,25 +240,18 @@ func _build_story_annex() -> void:
 func _build_inner_story_room(side: int) -> void:
 	var depth: int = int(_design["depth"])
 	var middle := side * (18.0 + depth * 0.5)
+	_stone_slab(chamber, Vector3(middle, -0.2, 0), Vector3(depth, 0.4, 12))
+	_stone_slab(chamber, Vector3(middle, 5.2, 0), Vector3(depth, 0.4, 12))
 	for step in range(0, depth, 4):
 		var x := side * (20.0 + step)
-		for z in [-4, 0, 4]:
-			var tile := FLOOR.instantiate() as Node3D
-			tile.position = Vector3(x, 0, z)
-			chamber.add_child(tile)
-			var roof := FLOOR.instantiate() as Node3D
-			roof.position = Vector3(x, 5, z)
-			roof.rotation.x = PI
-			chamber.add_child(roof)
 		for z in [-6, 6]:
-			var wall := WALL.instantiate() as Node3D
+			var wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 			wall.position = Vector3(x, 0, z)
 			chamber.add_child(wall)
-	_box(chamber, Vector3(middle, -0.2, 0), Vector3(depth, 0.4, 12))
 	_box(chamber, Vector3(side * (18 + depth), 2, 0), Vector3(0.5, 4, 12))
 	for z in [-6, 6]: _box(chamber, Vector3(middle, 2, z), Vector3(depth, 4, 0.5))
 	for z in [-4, 0, 4]:
-		var wall := WALL.instantiate() as Node3D
+		var wall := _apply_hollow_stone(WALL.instantiate() as Node3D)
 		wall.position = Vector3(side * (18 + depth), 0, z)
 		wall.rotation.y = PI / 2.0
 		chamber.add_child(wall)
@@ -322,6 +301,43 @@ func _try_rune(actor: Node3D) -> bool:
 			if not _is_cleared() and _runes_found[0] and _runes_found[1] and _sentries_left == 0: _spawn_warden()
 			return true
 	return false
+
+
+static func _hollow_stone_material() -> ShaderMaterial:
+	if _stone_material == null:
+		_stone_material = ShaderMaterial.new()
+		_stone_material.shader = HOLLOW_STONE_SHADER
+		_stone_material.set_shader_parameter("stone_texture", HOLLOW_STONE_TEXTURE)
+		_stone_material.set_shader_parameter("tint", Color(0.36, 0.32, 0.42, 1.0))
+	return _stone_material
+
+
+static func _apply_hollow_stone(root: Node3D) -> Node3D:
+	var mat := _hollow_stone_material()
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = mat
+	if root is MeshInstance3D:
+		(root as MeshInstance3D).material_override = mat
+	return root
+
+
+func _stone_slab(parent: Node3D, at: Vector3, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.position = at
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	mi.mesh = box
+	mi.material_override = _hollow_stone_material()
+	body.add_child(mi)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+	parent.add_child(body)
 
 
 func _box(parent: Node3D, at: Vector3, size: Vector3) -> void:
