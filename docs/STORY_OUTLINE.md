@@ -456,3 +456,17 @@ spaced apart; guarded scouts appear towards the settlement center, away from the
 market stall. Pre-existing active saves continue without an added gate. These
 are 200 instances of four shared gameplay patterns, not bespoke levels or 200
 unique enemy designs.
+
+## Resident project follow-through and guarded variation
+
+All 14 carpenter side stories now leave a streamed, inspectable project after a
+recorded decision: benches, temporary layout stakes, an accessible rack,
+reading stand, display or table, as appropriate to the selected account. Benches
+provide the existing modest rest-healing interaction. Ashvale's bench appears
+in a different place for the move-to-the-hearth decision. Older completed saves
+without a recorded choice do not receive an invented decision or project. The
+56 guarded resident clues now use four stable profiles: a single scout, single
+orc, two scouts, or a scout and an orc. Their waves reset after respawn/unload,
+and evidence remains unavailable until every guard is defeated. These are shared
+low-poly props and existing enemies; this does not complete the remaining bespoke
+side-quest and encounter work.

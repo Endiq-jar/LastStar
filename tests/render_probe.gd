@@ -1438,6 +1438,63 @@ func _run() -> void:
 	Game.collection_changed.emit()
 	_log("INFO" if resident_stories_ok else "FAIL", "200 resident stories, 400 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
 
+	# Fourteen carpenter decisions leave streamed, usable community projects.
+	# Exercise both choices, old completed saves, real healing and save/reload.
+	var projects_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var projects_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
+	var projects_hp_before: float = Game.current_hp()
+	var projects_actor := Node3D.new()
+	world.add_child(projects_actor)
+	Game.guard_story = {}
+	Game.settlement_quests = {}
+	var projects_ok := settlement_manager != null
+	var projects_definition = load("res://scripts/resident_project.gd")
+	if settlement_manager != null:
+		var project_sites: Array = settlement_manager.get("_sites")
+		for project_site in project_sites:
+			var project_id := str(project_site["id"])
+			var project_root: Node3D = settlement_manager.call("_build_site", project_site)
+			var project_quest_key := "%s:11:side" % project_id
+			var project_choice_key := "resident_choice:" + project_quest_key
+			Game.settlement_quests[project_quest_key] = "done"
+			# An old completed quest has no invented choice and creates no project.
+			Game.guard_story.erase(project_choice_key)
+			settlement_manager.call("_sync_items_for_site", project_site, project_root)
+			projects_ok = projects_ok and not project_root.has_node("ResidentProject11")
+			var project_positions: Array[Vector3] = []
+			for project_choice in ["a", "b"]:
+				Game.guard_story[project_choice_key] = project_choice
+				Game.save_collection()
+				Game.guard_story = {}
+				Game.load_collection()
+				settlement_manager.call("_sync_items_for_site", project_site, project_root)
+				var project_node := project_root.get_node_or_null("ResidentProject11") as Node3D
+				if project_node != null:
+					project_positions.append(project_node.global_position)
+					var project_shape := str(project_node.get("shape"))
+					projects_ok = projects_ok and project_node.is_in_group("story_interaction") and project_shape == str(projects_definition.SHAPES[project_id][0 if project_choice == "a" else 1])
+					projects_actor.global_position = project_node.global_position + Vector3(0, 0.2, 0)
+					Game.set_hp(Game.max_hp() * 0.5)
+					var hp_at_project: float = Game.current_hp()
+					projects_ok = bool(project_node.call("try_interact", projects_actor)) and projects_ok
+					if project_shape == "bench": projects_ok = projects_ok and Game.current_hp() > hp_at_project
+					else: projects_ok = projects_ok and is_equal_approx(Game.current_hp(), hp_at_project)
+					var project_toast := world.get_node("HUD").get("_toast") as Label
+					var project_account := str(Game.RESIDENT_SIDE_STORIES.get_story(project_id, 11)["after_" + project_choice])
+					projects_ok = projects_ok and project_toast != null and project_toast.text.begins_with(project_account)
+					settlement_manager.call("_sync_items_for_site", project_site, project_root)
+					projects_ok = projects_ok and project_root.get_node_or_null("ResidentProject11") == project_node
+				else: projects_ok = false
+			if project_id == "ashvale": projects_ok = projects_ok and project_positions.size() == 2 and project_positions[0].distance_to(project_positions[1]) > 10.0
+			project_root.free()
+	projects_actor.queue_free()
+	Game.guard_story = projects_story_before
+	Game.settlement_quests = projects_quests_before
+	Game.set_hp(projects_hp_before)
+	Game.save_collection()
+	Game.collection_changed.emit()
+	_log("INFO" if projects_ok else "FAIL", "14 resident projects, 28 saved choices, rest interactions and legacy saves=%s" % str(projects_ok))
+
 	# Two hundred actual quest investigations: test every streamed marker or
 	# witness button, guarded retry, cross-settlement placement and gated item.
 	var expedition_story_before: Dictionary = Game.guard_story.duplicate(true)
@@ -1449,6 +1506,7 @@ func _run() -> void:
 	var expedition_ok := settlement_manager != null and menu != null
 	var expedition_counts := {"trace": 0, "guarded": 0, "witness": 0, "journey": 0}
 	var expedition_retried := false
+	var expedition_profiles := {"scout": 0, "orc": 0, "pair": 0, "mixed": 0}
 	if settlement_manager != null and menu != null:
 		var expedition_sites: Array = settlement_manager.get("_sites")
 		for expedition_site in expedition_sites:
@@ -1511,11 +1569,20 @@ func _run() -> void:
 								expedition_ok = expedition_ok and not bool(expedition_marker.get("_active")) and Game.resident_investigation_pending(expedition_id, expedition_index)
 								expedition_ok = bool(expedition_marker.call("try_interact", expedition_actor)) and expedition_ok
 								expedition_retried = true
-							var expedition_scout: Node = null
+							var expedition_profile: Array = Game.RESIDENT_EXPEDITIONS.guard_profile(expedition_id, expedition_index)
+							var profile_label := "scout" if expedition_profile == [false] else ("orc" if expedition_profile == [true] else ("pair" if expedition_profile == [false, false] else "mixed"))
+							expedition_profiles[profile_label] += 1
+							var expedition_guards: Array = []
 							for expedition_child in expedition_marker.get_children():
-								if expedition_child is CharacterBody3D and not expedition_child.is_queued_for_deletion(): expedition_scout = expedition_child
-							if expedition_scout != null: expedition_scout.call("take_hit", 10000.0, 0, Vector3.ZERO)
-							else: expedition_ok = false
+								if expedition_child is CharacterBody3D and not expedition_child.is_queued_for_deletion(): expedition_guards.append(expedition_child)
+							expedition_ok = expedition_ok and expedition_guards.size() == expedition_profile.size() and int(expedition_marker.get("_remaining")) == expedition_profile.size()
+							# Repeated inspection must not spawn a duplicate wave.
+							expedition_ok = bool(expedition_marker.call("try_interact", expedition_actor)) and expedition_ok
+							for guard_index in range(expedition_guards.size()):
+								var expedition_guard: Node = expedition_guards[guard_index]
+								expedition_ok = expedition_ok and bool(expedition_guard.get("is_orc")) == bool(expedition_profile[guard_index])
+								expedition_guard.call("take_hit", 10000.0, 0, Vector3.ZERO)
+								if guard_index < expedition_guards.size() - 1: expedition_ok = expedition_ok and Game.resident_investigation_pending(expedition_id, expedition_index)
 					else: expedition_ok = false
 				expedition_ok = expedition_ok and not Game.resident_investigation_pending(expedition_id, expedition_index) and Game.resident_item_available(expedition_id, "side", expedition_index) and not Game.complete_resident_investigation(expedition_id, expedition_index)
 				Game.guard_story = {}
@@ -1538,7 +1605,7 @@ func _run() -> void:
 			expedition_home.free()
 		menu.set("dialogue_site_id", "")
 		menu.set("dialogue_resident_index", 0)
-	expedition_ok = expedition_ok and expedition_counts == {"trace": 52, "guarded": 56, "witness": 52, "journey": 40} and expedition_retried
+	expedition_ok = expedition_ok and expedition_counts == {"trace": 52, "guarded": 56, "witness": 52, "journey": 40} and expedition_profiles == {"scout": 12, "orc": 12, "pair": 16, "mixed": 16} and expedition_retried
 	expedition_actor.global_position = expedition_actor_before
 	Game.guard_story = expedition_story_before
 	Game.settlement_quests = expedition_quests_before

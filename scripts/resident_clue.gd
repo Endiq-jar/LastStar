@@ -8,6 +8,7 @@ var source_id := ""
 var resident_index := 0
 var guarded := false
 var _active := false
+var _remaining := 0
 var _label: Label3D
 
 
@@ -50,20 +51,34 @@ func try_interact(actor: Node3D) -> bool:
 		_finish()
 		return true
 	if _active:
-		Game.toast.emit("The evidence is guarded. Defeat the scout, or return to retry after retreat.")
+		Game.toast.emit("The evidence is guarded. %d attacker(s) remain; retreat allows a retry." % _remaining)
 		return true
 	_active = true
-	_label.text = "Defeat the scout to examine the evidence"
-	var scout := SCOUT.new()
-	scout.name = "EvidenceScout"
-	# Spawn towards the village center, away from the market stall at its
-	# outer corner; this also keeps the scout on the flat, walkable footprint.
+	var profile: Array = Game.RESIDENT_EXPEDITIONS.guard_profile(source_id, resident_index)
+	_remaining = profile.size()
+	_label.text = "Defeat %d attacker(s) to examine the evidence" % _remaining
+	# Spawn towards the center, away from the shop and on the flat footprint.
 	var toward_center: Vector2 = -Game.RESIDENT_EXPEDITIONS.marker_offset(resident_index).normalized() * 5.0
-	scout.position = Vector3(toward_center.x, 0.2, toward_center.y)
-	add_child(scout)
-	scout.defeated.connect(_finish)
-	Game.toast.emit("A Hollow scout guards the evidence. Defeat it to investigate.")
+	var sideways := Vector2(-toward_center.y, toward_center.x).normalized()
+	for enemy_index in range(profile.size()):
+		var scout := SCOUT.new()
+		scout.name = "EvidenceGuard%d" % enemy_index
+		scout.is_orc = bool(profile[enemy_index])
+		var offset: Vector2 = toward_center + sideways * (float(enemy_index) - float(profile.size() - 1) * 0.5) * 3.0
+		scout.position = Vector3(offset.x, 0.2, offset.y)
+		add_child(scout)
+		scout.defeated.connect(_guard_defeated)
+	Game.toast.emit("%d attacker(s) guard the evidence. Defeat them to investigate." % _remaining)
 	return true
+
+
+func _guard_defeated() -> void:
+	if not _active: return
+	_remaining -= 1
+	if _remaining > 0:
+		_label.text = "Defeat %d attacker(s) to examine the evidence" % _remaining
+		return
+	_finish()
 
 
 func _finish() -> void:
@@ -78,9 +93,10 @@ func _finish() -> void:
 func _reset_encounter() -> void:
 	if not _active: return
 	_active = false
+	_remaining = 0
 	for child in get_children():
 		if child is CharacterBody3D:
 			child.remove_from_group("enemy")
 			child.queue_free()
 	_label.text = "F / Talk · " + str(Game.RESIDENT_SIDE_STORIES.get_story(source_id, resident_index).get("title", "Evidence"))
-	Game.toast.emit("The scout remains near the evidence. Return to try again.")
+	Game.toast.emit("The guards remain near the evidence. Return to try again.")

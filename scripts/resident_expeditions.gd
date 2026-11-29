@@ -34,10 +34,25 @@ static func objective(site_id: String, index: int) -> String:
 	var location := "about %d m %s%s of %s's center" % [roundi(offset.length()), north_south, east_west, str(destination["name"])]
 	match str(data["kind"]):
 		"trace": return "Inspect the marked evidence %s before collecting the item." % location
-		"guarded": return "Investigate the guarded evidence %s and defeat its scout before collecting the item. You can retry after retreat." % location
+		"guarded": return "Investigate the guarded evidence %s and defeat its guards before collecting the item. You can retry after retreat." % location
 		"witness": return "Ask %s in %s about the missing item before collecting it." % [str(destination["npc"]), str(destination["name"])]
 		"journey": return "Read the marked traveller's account %s, then return to collect the item." % location
 	return ""
+
+
+static func guard_profile(site_id: String, index: int) -> Array:
+	# Each true entry is an orc raider; false entries are Hollow scouts.
+	# Stable IDs give a mix of solo and paired encounters without a new save key.
+	var site_number := 0
+	for i in range(DATA.SITES.size()):
+		if str(DATA.SITES[i]["id"]) == site_id:
+			site_number = i
+			break
+	match posmod(site_number + index, 4):
+		0: return [false]
+		1: return [true]
+		2: return [false, false]
+		_: return [false, true]
 
 
 static func marker_offset(index: int) -> Vector2:

@@ -28,6 +28,7 @@ const PATROL_MEMORIAL := preload("res://scripts/patrol_memorial.gd")
 const RAVEN_SIGNAL := preload("res://scripts/ravenhold_signal.gd")
 const DUSK_LANTERN := preload("res://scripts/dusk_lantern.gd")
 const RESIDENT_CLUE := preload("res://scripts/resident_clue.gd")
+const RESIDENT_PROJECT := preload("res://scripts/resident_project.gd")
 const STORY_OUTCOME := preload("res://scripts/story_outcome.gd")
 const LOST_WANDER := preload("res://scripts/lost_wander.gd")
 const VILLAGE_DEFENSE := preload("res://scripts/village_defense.gd")
@@ -167,6 +168,7 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 	var id: String = site["id"]
 	var center: Vector2 = site["resolved"]
 	_sync_story_outcome(id, center, root)
+	_sync_resident_project(id, center, root)
 	if id in ["tidefall", "lunareth"]:
 		var leader := root.get_node_or_null("Resident_00")
 		if _leader_travelling(id) and leader != null:
@@ -349,6 +351,23 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 		elif not needed and watch != null:
 			root.remove_child(watch)
 			watch.queue_free()
+
+
+func _sync_resident_project(id: String, center: Vector2, root: Node3D) -> void:
+	var data: Dictionary = RESIDENT_PROJECT.current(id)
+	var project := root.get_node_or_null("ResidentProject11")
+	if project != null and (data.is_empty() or str(project.get("choice")) != str(data["choice"])):
+		root.remove_child(project)
+		project.queue_free()
+		project = null
+	if not data.is_empty() and project == null:
+		var point: Vector2 = center + data["offset"]
+		var marker := RESIDENT_PROJECT.new()
+		marker.name = "ResidentProject11"
+		marker.site_id = id
+		marker.choice = str(data["choice"])
+		marker.position = Vector3(point.x, float(_world.call("_height", point.x, point.y)), point.y)
+		root.add_child(marker)
 
 
 func _sync_story_outcome(id: String, center: Vector2, root: Node3D) -> void:
