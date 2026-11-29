@@ -25,6 +25,17 @@ encounter quality. See `STORY_OUTLINE.md`, `MODEL_AUDIT.md` and
   These reuse existing combat and simple props, not bespoke art or levels.
 - [x] All 14 leaders have authored dialogue for the existing side-quest stages;
   these are retrieval quests, not 14 bespoke encounters.
+- [x] 200 resident quests have individual story text, two saved return choices
+  and a playable investigation, with automated coverage of all 400 choices
+  and 200 investigation paths (CI 46251695419). They share four investigation
+  patterns and reuse enemies; this is not proof that 165 quests meet the brief's
+  distinctiveness and quality requirements.
+- [x] The 14 carpenter-quest decisions create 14 streamed, inspectable projects;
+  completed bench projects can heal through rest. All 28 choices and old-save
+  behavior are probed (CI 46251695419). These are not consequences for every quest.
+- [x] 56 guarded investigations use four solo or paired scout/orc profiles,
+  with retry and multi-enemy completion tested (CI 46251695419). They are not
+  bespoke bosses or 56 unique combat designs.
 - [x] Fourteen settlement pads are flat and stone-paved with no village entrance
   stairs or ramps. Automated structural tests cover all sites.
 - [x] Five graphics profiles and targeted terrain, foliage, character, settlement,
