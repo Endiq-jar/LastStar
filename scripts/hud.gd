@@ -202,8 +202,8 @@ func _build() -> void:
 	var bottom_center := VBoxContainer.new()
 	bottom_center.name = "BottomCenter"
 	bottom_center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_center.offset_left = -220
-	bottom_center.offset_right = 148
+	bottom_center.offset_left = -290
+	bottom_center.offset_right = 80
 	bottom_center.offset_top = -178
 	bottom_center.offset_bottom = -18
 	bottom_center.add_theme_constant_override("separation", 6)
@@ -218,19 +218,18 @@ func _build() -> void:
 		var button := Button.new()
 		button.name = entry[0] + "Button"
 		button.text = entry[1]
-		button.custom_minimum_size = Vector2(56, 36)
+		button.custom_minimum_size = Vector2(0, 34)
 		button.add_theme_font_size_override("font_size", 12)
-		UI.button(button)
-		UI.icon(button, "Quests" if entry[0] == "Journal" else entry[0])
+		_compact_bar_button(button, "Quests" if entry[0] == "Journal" else str(entry[0]))
 		button.pressed.connect(_open_adventure.bind(entry[2]))
 		navigation.add_child(button)
 
 	var talk := Button.new()
 	talk.name = "TalkButton"
 	talk.text = "Talk"
-	talk.custom_minimum_size = Vector2(54, 36)
+	talk.custom_minimum_size = Vector2(0, 34)
 	talk.add_theme_font_size_override("font_size", 12)
-	UI.button(talk)
+	_compact_bar_button(talk)
 	talk.pressed.connect(_talk_to_guard)
 	navigation.add_child(talk)
 	_context_button = Button.new()
@@ -243,25 +242,25 @@ func _build() -> void:
 	var dodge := Button.new()
 	dodge.name = "DodgeButton"
 	dodge.text = "Dodge"
-	dodge.custom_minimum_size = Vector2(56, 36)
+	dodge.custom_minimum_size = Vector2(0, 34)
 	dodge.add_theme_font_size_override("font_size", 12)
-	UI.button(dodge)
+	_compact_bar_button(dodge)
 	dodge.pressed.connect(func(): _emit_action("dodge"))
 	navigation.add_child(dodge)
 	var heavy := Button.new()
 	heavy.name = "HeavyButton"
 	heavy.text = "Heavy"
-	heavy.custom_minimum_size = Vector2(56, 36)
+	heavy.custom_minimum_size = Vector2(0, 34)
 	heavy.add_theme_font_size_override("font_size", 12)
-	UI.button(heavy)
+	_compact_bar_button(heavy)
 	heavy.pressed.connect(func(): _emit_action("heavy_attack"))
 	navigation.add_child(heavy)
 	var parry := Button.new()
 	parry.name = "ParryButton"
 	parry.text = "Parry"
-	parry.custom_minimum_size = Vector2(54, 36)
+	parry.custom_minimum_size = Vector2(0, 34)
 	parry.add_theme_font_size_override("font_size", 12)
-	UI.button(parry)
+	_compact_bar_button(parry)
 	parry.pressed.connect(func(): _emit_action("parry"))
 	navigation.add_child(parry)
 
@@ -276,7 +275,7 @@ func _build() -> void:
 	energy_row.add_child(e_label)
 	_energy = ProgressBar.new()
 	_energy.max_value = Game.MAX_ENERGY
-	_energy.custom_minimum_size = Vector2(240, 12)
+	_energy.custom_minimum_size = Vector2(220, 12)
 	_energy.show_percentage = false
 	_energy.add_theme_stylebox_override("background", _bar_bg())
 	_energy.add_theme_stylebox_override("fill", _bar_fill(Color(0.70, 0.65, 0.98)))
@@ -284,7 +283,7 @@ func _build() -> void:
 
 	_stamina = ProgressBar.new()
 	_stamina.max_value = Game.MAX_STAMINA
-	_stamina.custom_minimum_size = Vector2(360, 10)
+	_stamina.custom_minimum_size = Vector2(330, 10)
 	_stamina.show_percentage = false
 	_stamina.add_theme_stylebox_override("background", _bar_bg())
 	_stamina.add_theme_stylebox_override("fill", _bar_fill(Color(0.65, 0.80, 1.0)))
@@ -917,3 +916,19 @@ func _refresh_quest_box() -> void:
 				if kind == "side" and state == "active" and Game.resident_investigation_pending(str(site["id"]), index): detail = Game.RESIDENT_EXPEDITIONS.objective(str(site["id"]), index)
 				lines.append("%s · %s · %s\n%s: %s" % [site["name"], resident["name"], kind.capitalize(), Game.settlement_quest_title(str(site["id"]), kind, index), detail])
 	_quest_list.text = "\n\n".join(lines) if not lines.is_empty() else "No quests accepted yet. Talk to residents to find quests."
+
+
+func _compact_bar_button(button: Button, icon_key: String = "") -> void:
+	UI.button(button)
+	for sb_name in ["normal", "hover", "pressed"]:
+		var sb := button.get_theme_stylebox(sb_name)
+		if sb is StyleBoxFlat:
+			var flat := sb as StyleBoxFlat
+			flat.content_margin_left = 8
+			flat.content_margin_right = 8
+			flat.content_margin_top = 6
+			flat.content_margin_bottom = 6
+	if icon_key != "":
+		UI.icon(button, icon_key)
+		button.add_theme_constant_override("icon_max_width", 16)
+		button.add_theme_constant_override("h_separation", 4)

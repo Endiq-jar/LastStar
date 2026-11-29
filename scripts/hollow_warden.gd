@@ -296,8 +296,8 @@ func take_hit(power: float, element: int, direction: Vector3) -> void:
 		elif hp <= max_hp * 0.5: next_phase = 3
 		elif hp <= max_hp * 0.75: next_phase = 2
 	else:
-		if hp <= max_hp * 0.22: next_phase = 4
-		elif hp <= max_hp * 0.45: next_phase = 3
+		if hp <= max_hp * 0.18: next_phase = 4
+		elif hp <= max_hp * 0.38: next_phase = 3
 		elif hp <= max_hp * 0.75: next_phase = 2
 	if next_phase > phase:
 		phase = next_phase

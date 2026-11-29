@@ -5417,15 +5417,16 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	var comp_cat: GDScript = load("res://scripts/companion_catalog.gd")
 	var comp_ok: bool = comp_cat != null and comp_cat.ORDER.size() == 9
 	Game.guard_story = {"seal_done": true, "keeper_defeated": true}
-	Game.slimes_defeated = maxi(Game.slimes_defeated, 3)
-	for cid in ["ember", "volt", "prism"]:
+	Game.slimes_defeated = maxi(Game.slimes_defeated, 5)
+	comp_ok = comp_ok and Game.begin_companion_quest("ember") and Game.complete_companion_quest("ember", "kindle")
+	comp_ok = comp_ok and Game.begin_companion_quest("volt") and Game.complete_companion_quest("volt", "strike")
+	for cid in ["ilyra", "ember", "volt"]:
 		Game.set_companion_following(cid, true)
-	comp_ok = comp_ok and Game.active_companions().size() <= 2
+	comp_ok = comp_ok and Game.active_companions().size() == 2
 	Game.add_companion_bond("ember", 5)
 	comp_ok = comp_ok and Game.companion_bond("ember") == 5
-	comp_ok = comp_ok and world.get_node_or_null("Companion_ember") != null
+	comp_ok = comp_ok and world.get_node_or_null("Companion_Ember") != null
 	comp_ok = comp_ok and not Game.active_companion_synergies().is_empty()
-	comp_ok = comp_ok and Game.begin_companion_quest("ember") and Game.complete_companion_quest("ember", "kindle")
 	comp_ok = comp_ok and "Ember" in Game.story_ending()
 	_log("INFO" if comp_ok else "FAIL", "9-companion roster, Bond 1-5, Max-2 active, synergies, quests=%s" % str(comp_ok))
 
@@ -5451,6 +5452,7 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	_log("INFO" if sq_ok else "FAIL", "168 regional side quests (8 archetypes, prereqs, bonuses, consequences)=%s" % str(sq_ok))
 
 	# 5. HUD bottom bar & action buttons non-overlap at 1280px+
+	await get_tree().process_frame
 	var hud_ok := true
 	if hud != null:
 		var bc := hud.get_node_or_null("Root/BottomCenter") as Control

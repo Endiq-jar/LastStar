@@ -5,7 +5,7 @@ signal closed
 const UI := preload("res://scripts/ui_style.gd")
 const TABS := ["Character", "Companions", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
 const HOME_TABS := ["Wardrobe", "Profile", "Settings", "Shop"]
-const GAME_TABS := ["Inventory", "Character", "Companions", "Quests", "Wish", "Level Up", "Story"]
+const GAME_TABS := ["Inventory", "Character", "Quests", "Wish", "Level Up", "Story"]
 var home_mode := false
 var dialogue_site_id := ""
 var shop_site_id := ""
@@ -237,6 +237,8 @@ func _character() -> void:
 	for i in range(Game.PARTY.size()):
 		var data: Dictionary = Game.PARTY[i]
 		_action("%s   ·   %s   ·   Level %d%s" % [data["name"], data["element"], Game.character_levels[i], "   (active)" if i == Game.party_index else ""], _switch.bind(i))
+	_line("COMPANIONS", 14, UI.ACCENT)
+	_action("Companions (%d / %d active) · Bonds, Synergies & Quests" % [Game.active_companions().size(), Game.MAX_ACTIVE_COMPANIONS], _select.bind("Companions"))
 
 
 func _switch(index: int) -> void:
@@ -1074,7 +1076,7 @@ func _settlement_dialogue() -> void:
 				0:
 					if Game.can_begin_companion_quest(site_cid):
 						_line("%s: I need someone who walks outside the official walls. Help me finish this work?" % str(cmeta.get("name", "")))
-						_action("Help %s · begin %s" % [str(cmeta.get("name", "")), str(cmeta.get("quest_title", ""))], _begin_companion_quest.bind(site_cid))
+						_action("Companion Quest · %s — %s" % [str(cmeta.get("name", "")), str(cmeta.get("quest_title", ""))], _begin_companion_quest.bind(site_cid))
 					else:
 						_line(Game.companion_quest_objective(site_cid))
 				1:

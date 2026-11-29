@@ -42,6 +42,7 @@ var hp := 150.0
 var element := 0
 var home := Vector3.ZERO
 var _player: Node3D
+var _terrain: Node
 var _mesh_root: Node3D
 var _core: MeshInstance3D
 ## The body mesh, kept so an element change can re-point its material without
@@ -68,6 +69,7 @@ func _ready() -> void:
 	home = global_position
 	_build()
 	_player = get_tree().get_first_node_in_group("player")
+	_terrain = get_tree().get_first_node_in_group("terrain")
 	_wander_target = home
 	_pick_wander()
 
@@ -257,6 +259,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = 0.0
 		move_and_slide()
+		_clamp_to_terrain_floor()
 		if global_position.y < -50.0:
 			queue_free()
 		return
@@ -289,6 +292,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = 0.0
 		move_and_slide()
+		_clamp_to_terrain_floor()
 		return
 	var tick := near or _ai_timer <= 0.0
 	if not tick:
@@ -298,6 +302,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = 0.0
 		move_and_slide()
+		_clamp_to_terrain_floor()
 		return
 	_ai_timer = AI_TICK if not near else 0.0
 	# Anchored check: a slime that has drifted far from home without a player
@@ -343,6 +348,7 @@ func _physics_process(delta: float) -> void:
 			_pick_wander()
 
 	move_and_slide()
+	_clamp_to_terrain_floor()
 
 	# Squash & stretch bounce animation.
 	var bounce := absf(sin(_time * 4.2)) * 0.10
@@ -376,6 +382,18 @@ func _pick_wander() -> void:
 	var r := randf_range(4.0, 14.0)
 	_wander_target = home + Vector3(cos(a) * r, 0.0, sin(a) * r)
 	_wander_timer = randf_range(3.0, 6.0)
+
+
+func _clamp_to_terrain_floor() -> void:
+	if is_on_floor():
+		return
+	if _terrain == null or not is_instance_valid(_terrain):
+		_terrain = get_tree().get_first_node_in_group("terrain")
+	if _terrain != null and is_instance_valid(_terrain) and _terrain.has_method("get_height_at"):
+		var floor_y: float = float(_terrain.call("get_height_at", global_position.x, global_position.z))
+		if global_position.y < floor_y:
+			global_position.y = floor_y
+			velocity.y = 0.0
 
 
 func _reaction_multiplier(hit_element: int) -> float:

@@ -409,7 +409,7 @@ func _apply() -> void:
 	for id in _states.keys():
 		var st: Dictionary = _states[id]
 		var node = st.get("node")
-		if node == null or not is_instance_valid(node):
+		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
 			_states.erase(id)
 	_visible_count = 0
 	_hidden_count = 0
@@ -676,6 +676,8 @@ func stats() -> Dictionary:
 	var checked := 0
 	var render_skipped := 0
 	var tick_reduced := 0
+	var live_visible := 0
+	var live_hidden := 0
 	for id in _states.keys():
 		var st: Dictionary = _states[id]
 		var node = st.get("node")
@@ -683,6 +685,10 @@ func stats() -> Dictionary:
 			continue
 		if node.is_queued_for_deletion():
 			continue
+		if bool(st["hidden"]):
+			live_hidden += 1
+		else:
+			live_visible += 1
 		if not node.has_method("is_view_culled"):
 			if bool(st["hidden"]):
 				render_skipped += 1
@@ -696,8 +702,8 @@ func stats() -> Dictionary:
 				render_skipped += 1
 	return {
 		"registered": _entities.size(),
-		"visible": _visible_count,
-		"hidden": _hidden_count,
+		"visible": _visible_count if _states.is_empty() else live_visible,
+		"hidden": _hidden_count if _states.is_empty() else live_hidden,
 		"probes": _probe_count,
 		"tasks": _task_count,
 		"threads": OS.get_processor_count(),
