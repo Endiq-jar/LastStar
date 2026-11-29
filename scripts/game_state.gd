@@ -245,6 +245,10 @@ func story_ending() -> String:
 			conclusion += " Ilyra, Neri and Veya practise their shared ward with the people who first asked for it, before carrying it further."
 	if bool(guard_story.get("bellwarden_done", false)):
 		conclusion += " Ravenhold remembers the defender who waited at the gate, and Tamsin promises that no rear guard will be left uncounted."
+	if int(guard_story.get("dusk_lantern_stage", 0)) == 3:
+		match str(guard_story.get("dusk_lantern_choice", "")):
+			"road": conclusion += " Duskhaven keeps a light on the road for travellers, with a keeper and supplies at the village."
+			"door": conclusion += " Duskhaven keeps a light at the open door, with guides to meet travellers from the dark road."
 	if int(guard_story.get("raven_signal_stage", 0)) == 3:
 		match str(guard_story.get("raven_signal_choice", "")):
 			"rotating": conclusion += " Ravenhold rotates its warning watch so every sentry learns to lead and to listen."
@@ -1194,6 +1198,53 @@ func raven_signal_objective() -> String:
 		1: return "Read and ring Ravenhold's Road, Gate and Shelter posts in the order described (%d / 3). A wrong signal resets the drill." % clampi(int(guard_story.get("raven_signal_progress", 0)), 0, 2)
 		2: return "Return to Tamsin and decide who will practise the warning."
 		3: return "Completed · 70 starlight received."
+	return ""
+
+
+# Three lamps tell separate accounts; the guarded lamp uses a streamed
+# encounter and only completed repairs are written to the existing save.
+func begin_dusk_lantern_story() -> bool:
+	if int(guard_story.get("dusk_lantern_stage", 0)) != 0 or not region_chart_unlocked("duskhaven"): return false
+	guard_story["dusk_lantern_stage"] = 1
+	guard_story["dusk_lantern_mask"] = 0
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func repair_dusk_lantern(index: int) -> bool:
+	if int(guard_story.get("dusk_lantern_stage", 0)) != 1 or index < 0 or index > 2: return false
+	var mask := int(guard_story.get("dusk_lantern_mask", 0)) & 7
+	var bit := 1 << index
+	if (mask & bit) != 0: return false
+	mask |= bit
+	guard_story["dusk_lantern_mask"] = mask
+	if mask == 7: guard_story["dusk_lantern_stage"] = 2
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func finish_dusk_lantern_story(choice: String) -> bool:
+	if int(guard_story.get("dusk_lantern_stage", 0)) != 2 or not ["road", "door"].has(choice) or wander == null: return false
+	guard_story["dusk_lantern_stage"] = 3
+	guard_story["dusk_lantern_choice"] = choice
+	wander.learn("lantern_pulse")
+	save_wander()
+	collection_changed.emit()
+	return true
+
+
+func dusk_lantern_objective() -> String:
+	match int(guard_story.get("dusk_lantern_stage", 0)):
+		1:
+			var mask := int(guard_story.get("dusk_lantern_mask", 0)) & 7
+			var count := 0
+			for index in range(3):
+				if (mask & (1 << index)) != 0: count += 1
+			return "Inspect and mend the three damaged lanterns around Duskhaven (%d / 3). One is guarded by a scout." % count
+		2: return "Return to Nox and decide where to place the next light."
+		3: return "Completed · Lantern Pulse learned."
 	return ""
 
 

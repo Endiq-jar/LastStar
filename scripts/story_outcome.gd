@@ -17,6 +17,11 @@ const DEFINITIONS := {
 		"patrol": {"label": "Paired patrol roster", "message": "The pass roster assigns two guides to every patrol and records their return together.", "shape": "board"},
 		"evacuation": {"label": "Evacuation meeting point", "message": "A marked meeting point lists a guide for every family and a place to gather before leaving the pass.", "shape": "banner"},
 	},
+	"duskhaven": {
+		"stage_key": "dusk_lantern_stage", "stage": 3, "choice_key": "dusk_lantern_choice", "offset": Vector2(-48, -25),
+		"road": {"label": "Road-light keeper's log", "message": "Nox's keepers record when the road light is tended and leave spare glass for the next shift.", "shape": "board"},
+		"door": {"label": "Open-door guide roster", "message": "The open door has a light, and a guide roster records who will meet travellers from the road.", "shape": "board"},
+	},
 	"ravenhold": {
 		"stage_key": "raven_signal_stage", "stage": 3, "choice_key": "raven_signal_choice", "offset": Vector2(-48, -25),
 		"rotating": {"label": "Rotating warning roster", "message": "Every sentry takes a turn leading the warning and listening for a reply. The roster leaves room to trade shifts.", "shape": "board"},

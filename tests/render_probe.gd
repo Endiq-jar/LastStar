@@ -2096,7 +2096,112 @@ func _run() -> void:
 	Game.collection_changed.emit()
 	_log("INFO" if signal_ok else "FAIL", "Ravenhold signal drill, retry, choices, reward and save=%s" % str(signal_ok))
 
-	# Five past decisions also leave inspectable, streamed physical outcomes.
+	# Duskhaven's lanterns include separate accounts and a retryable guarded
+	# repair; exercise real streamed nodes, saving, choices and spell effects.
+	var dusk_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var dusk_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
+	var dusk_levels_before: Dictionary = Game.wander.levels.duplicate(true)
+	var dusk_actor := world.get_node("Player") as CharacterBody3D
+	var dusk_position_before := dusk_actor.global_position
+	Game.guard_story = {}
+	Game.settlement_quests = {}
+	Game.wander.levels.erase("lantern_pulse")
+	var dusk_ok := not Game.begin_dusk_lantern_story() and not Game.repair_dusk_lantern(0) and not Game.finish_dusk_lantern_story("road")
+	Game.settlement_quests["duskhaven:main"] = "done"
+	if menu != null:
+		menu.set("dialogue_site_id", "duskhaven")
+		menu.set("dialogue_resident_index", 0)
+		menu.call("open_menu", "Dialogue")
+		var dusk_body := menu.get("_body") as VBoxContainer
+		var dusk_begin_button: Button = null
+		for dusk_child in dusk_body.get_children():
+			if dusk_child is Button and "Help Nox" in dusk_child.text: dusk_begin_button = dusk_child
+		if dusk_begin_button != null: dusk_begin_button.pressed.emit()
+		else: dusk_ok = false
+		menu.call("close_menu")
+		menu.set("dialogue_site_id", "")
+	else: dusk_ok = false
+	dusk_ok = dusk_ok and int(Game.guard_story.get("dusk_lantern_stage", 0)) == 1 and not Game.begin_dusk_lantern_story()
+	if settlement_manager != null:
+		var dusk_sites: Array = settlement_manager.get("_sites")
+		var dusk_site: Dictionary = dusk_sites[9]
+		var dusk_root: Node3D = settlement_manager.call("_build_site", dusk_site)
+		settlement_manager.call("_sync_items_for_site", dusk_site, dusk_root)
+		for dusk_index in [1, 0]:
+			var dusk_marker := dusk_root.get_node_or_null("DuskLantern%d" % dusk_index) as Node3D
+			if dusk_marker != null:
+				dusk_actor.global_position = dusk_marker.global_position
+				dusk_ok = bool(dusk_marker.call("try_interact", dusk_actor)) and dusk_ok
+				settlement_manager.call("_sync_items_for_site", dusk_site, dusk_root)
+				dusk_ok = dusk_ok and not dusk_root.has_node("DuskLantern%d" % dusk_index)
+			else: dusk_ok = false
+		Game.guard_story = {}
+		Game.load_collection()
+		dusk_ok = dusk_ok and int(Game.guard_story.get("dusk_lantern_mask", 0)) == 3
+		var guarded_lantern := dusk_root.get_node_or_null("DuskLantern2") as Node3D
+		if guarded_lantern != null:
+			dusk_actor.global_position = guarded_lantern.global_position
+			dusk_ok = bool(guarded_lantern.call("try_interact", dusk_actor)) and dusk_ok
+			dusk_ok = dusk_ok and guarded_lantern.has_node("LanternScout") and bool(guarded_lantern.get("_active"))
+			Game.respawned.emit()
+			dusk_ok = dusk_ok and not bool(guarded_lantern.get("_active")) and int(Game.guard_story.get("dusk_lantern_mask", 0)) == 3
+			dusk_actor.global_position = guarded_lantern.global_position
+			await get_tree().process_frame
+			dusk_ok = bool(guarded_lantern.call("try_interact", dusk_actor)) and dusk_ok
+			var guarded_scout: Node = null
+			for dusk_child in guarded_lantern.get_children():
+				if dusk_child is CharacterBody3D and not dusk_child.is_queued_for_deletion(): guarded_scout = dusk_child
+			if guarded_scout != null: guarded_scout.call("take_hit", 10000.0, 0, Vector3.ZERO)
+			else: dusk_ok = false
+			dusk_ok = dusk_ok and int(Game.guard_story.get("dusk_lantern_stage", 0)) == 2
+			settlement_manager.call("_sync_items_for_site", dusk_site, dusk_root)
+			dusk_ok = dusk_ok and not dusk_root.has_node("DuskLantern2")
+		else: dusk_ok = false
+		dusk_root.free()
+	else: dusk_ok = false
+	Game.guard_story = {}
+	Game.load_collection()
+	dusk_ok = dusk_ok and int(Game.guard_story.get("dusk_lantern_mask", 0)) == 7 and not Game.finish_dusk_lantern_story("invalid")
+	if menu != null:
+		menu.set("dialogue_site_id", "duskhaven")
+		menu.call("open_menu", "Dialogue")
+		var dusk_finish_body := menu.get("_body") as VBoxContainer
+		var dusk_finish_button: Button = null
+		for dusk_child in dusk_finish_body.get_children():
+			if dusk_child is Button and "Keep a road light" in dusk_child.text: dusk_finish_button = dusk_child
+		if dusk_finish_button != null: dusk_finish_button.pressed.emit()
+		else: dusk_ok = false
+		menu.call("close_menu")
+		menu.set("dialogue_site_id", "")
+	else: dusk_ok = false
+	dusk_ok = dusk_ok and Game.wander.known("lantern_pulse") and not Game.finish_dusk_lantern_story("road")
+	Game.guard_story["keeper_defeated"] = true
+	var dusk_road_ending: String = Game.story_ending()
+	Game.guard_story["dusk_lantern_stage"] = 2
+	dusk_ok = Game.finish_dusk_lantern_story("door") and dusk_ok
+	Game.guard_story = {}
+	Game.load_collection()
+	dusk_ok = dusk_ok and str(Game.guard_story.get("dusk_lantern_choice", "")) == "door" and Game.wander_levels.has("lantern_pulse") and Game.story_ending() != dusk_road_ending
+	dusk_actor.global_position = Vector3(0, 800, 0)
+	var dusk_target = load("res://scripts/hollow_sentry.gd").new()
+	world.add_child(dusk_target)
+	dusk_target.global_position = Vector3(2, 800, 0)
+	await get_tree().physics_frame
+	dusk_target.set("_state", "warning")
+	var dusk_hp: float = dusk_target.hp
+	dusk_actor.call("_on_spell_cast", "lantern_pulse", Game.wander.spell("lantern_pulse"))
+	dusk_ok = dusk_ok and dusk_target.hp < dusk_hp and str(dusk_target.get("_state")) == "rest"
+	dusk_target.queue_free()
+	dusk_actor.global_position = dusk_position_before
+	Game.guard_story = dusk_story_before
+	Game.settlement_quests = dusk_quests_before
+	Game.wander.levels = dusk_levels_before
+	Game.save_wander()
+	Game.collection_changed.emit()
+	if settlement_manager != null: settlement_manager.call("_update_stream")
+	_log("INFO" if dusk_ok else "FAIL", "Duskhaven lantern accounts, guarded retry, choice, spell and save=%s" % str(dusk_ok))
+
+	# Six past decisions also leave inspectable, streamed physical outcomes.
 	# Exercise both branches and old saves with no new state or extra rewards.
 	var outcomes_story_before: Dictionary = Game.guard_story.duplicate(true)
 	var outcomes_coins_before: int = Game.coins
@@ -2156,7 +2261,7 @@ func _run() -> void:
 	Game.guard_story = outcomes_story_before
 	Game.save_collection()
 	Game.collection_changed.emit()
-	_log("INFO" if outcomes_ok else "FAIL", "Ten persistent settlement story outcomes, interaction and old-save compatibility=%s" % str(outcomes_ok))
+	_log("INFO" if outcomes_ok else "FAIL", "Twelve persistent settlement story outcomes, interaction and old-save compatibility=%s" % str(outcomes_ok))
 
 	# Earned tier resonance is offensive only, derived from the existing clear
 	# flags, capped to the current encounter and reset when leaving.

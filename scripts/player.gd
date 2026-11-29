@@ -927,6 +927,14 @@ func _on_spell_cast(id: String, data: Dictionary) -> void:
 		Game.toast.emit("Stone Bulwark: %.0f shield" % Game.shield_points)
 		return
 
+	if id == "lantern_pulse":
+		for foe in get_tree().get_nodes_in_group("enemy"):
+			if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.global_position.distance_to(global_position) < radius and _spell_has_line_of_sight(origin, foe):
+				if foe.has_method("take_hit"): foe.call("take_hit", power, element, forward)
+				if is_instance_valid(foe) and not foe.is_queued_for_deletion() and foe.has_method("interrupt_attack"): foe.call("interrupt_attack", 1.0)
+		Game.toast.emit("Lantern Pulse: nearby foes struck and scouts interrupted")
+		return
+
 	if id == "concord_ward":
 		Game.shield_points = maxf(Game.shield_points, 85.0 * mastery)
 		Game.stats_changed.emit()

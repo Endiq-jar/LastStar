@@ -402,3 +402,13 @@ are saved and change later dialogue and the ending. The quest unlocks Concord
 Ward (a real shield and sight-limited scout slow), strengthens Ilyra's healing,
 Neri's Light recovery and Veya's scout slow, and does not require companions to
 be following while they are consulted. Existing personal-quest flags qualify.
+
+## A Light for the Latecomer
+
+After Nox's Duskhaven main quest, investigate three damaged lamps and the
+accounts left by their keepers. Two can be mended directly; the third is guarded
+by a Hollow scout and retries after respawn or streaming out. Completed repairs
+persist. Nox asks whether to staff a road light or light an open door and send
+guides; the decision has an inspectable roster and ending text. Both outcomes
+teach Lantern Pulse, a short-range damage and scout-interrupt spell. This uses
+existing scout assets and simple props rather than a custom enemy or cinematic.

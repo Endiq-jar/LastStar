@@ -26,6 +26,7 @@ const HOUSE := preload("res://scripts/village_house.gd")
 const PROPS := preload("res://scripts/interior_props.gd")
 const PATROL_MEMORIAL := preload("res://scripts/patrol_memorial.gd")
 const RAVEN_SIGNAL := preload("res://scripts/ravenhold_signal.gd")
+const DUSK_LANTERN := preload("res://scripts/dusk_lantern.gd")
 const STORY_OUTCOME := preload("res://scripts/story_outcome.gd")
 const LOST_WANDER := preload("res://scripts/lost_wander.gd")
 const VILLAGE_DEFENSE := preload("res://scripts/village_defense.gd")
@@ -199,6 +200,22 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 			elif not active and node != null:
 				root.remove_child(node)
 				node.queue_free()
+	if id == "duskhaven":
+		var lantern_offsets := [Vector2(-48, 25), Vector2(0, 50), Vector2(48, -25)]
+		for lantern_index in range(3):
+			var lantern_name := "DuskLantern%d" % lantern_index
+			var lantern_node := root.get_node_or_null(lantern_name)
+			var lantern_needed := int(Game.guard_story.get("dusk_lantern_stage", 0)) == 1 and (int(Game.guard_story.get("dusk_lantern_mask", 0)) & (1 << lantern_index)) == 0
+			if lantern_needed and lantern_node == null:
+				var point: Vector2 = center + lantern_offsets[lantern_index]
+				var marker := DUSK_LANTERN.new()
+				marker.name = lantern_name
+				marker.lantern_index = lantern_index
+				marker.position = Vector3(point.x, float(_world.call("_height", point.x, point.y)), point.y)
+				root.add_child(marker)
+			elif not lantern_needed and lantern_node != null:
+				root.remove_child(lantern_node)
+				lantern_node.queue_free()
 	if id == "ravenhold":
 		var signal_offsets := [Vector2(-48, 25), Vector2(0, 50), Vector2(48, -25)]
 		for signal_index in range(3):

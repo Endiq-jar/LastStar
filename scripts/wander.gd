@@ -172,6 +172,12 @@ const CATALOGUE := {
 		"cooldown": 15.0, "power": 0.0, "radius": 0.0, "range": 0.0,
 		"desc": "Raise a small shield and restore stamina; mastery improves both.", "starter": false,
 	},
+	"lantern_pulse": {
+		"name": "Lantern Pulse", "category": "Arcane", "element": 2,
+		"color": Color(1.0, 0.77, 0.46), "icon": "radiant", "cost": 26.0,
+		"cooldown": 13.0, "power": 0.9, "radius": 4.5, "range": 0.0,
+		"desc": "A short-range flash damages foes in sight and briefly interrupts scouts. Bosses resist interruption.", "starter": false,
+	},
 	"concord_ward": {
 		"name": "Concord Ward", "category": "Defensive", "element": 2,
 		"color": Color(0.66, 0.83, 1.0), "icon": "arcane", "cost": 28.0,

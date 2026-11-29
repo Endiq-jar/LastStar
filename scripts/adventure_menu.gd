@@ -356,6 +356,8 @@ func _quests() -> void:
 	if not concord_objective.is_empty(): _line("Companions · Three Voices, One Ward: " + concord_objective)
 	var ilyra_objective: String = Game.ilyra_arc_objective()
 	if not ilyra_objective.is_empty(): _line("Companion · The Names We Carry: " + ilyra_objective)
+	var dusk_objective: String = Game.dusk_lantern_objective()
+	if not dusk_objective.is_empty(): _line("Side · A Light for the Latecomer: " + dusk_objective)
 	var raven_objective: String = Game.raven_signal_objective()
 	if not raven_objective.is_empty(): _line("Side · The Warning We Share: " + raven_objective)
 	var orchard_objective: String = Game.orchard_story_objective()
@@ -862,6 +864,18 @@ func _settlement_dialogue() -> void:
 				_line("Tamsin: The bell belonged to the defender who stayed behind at the gate. I have added their account to our watch roll. From now on, a patrol reports the rear guard's return as well as the road ahead.")
 			else:
 				_line("Tamsin: The fortress account mentions a cracked bell behind the last wall. We never learned who kept it ringing after the refugees passed. There may be more to find deep inside that Hollow.")
+		if dialogue_site_id == "duskhaven":
+			match int(Game.guard_story.get("dusk_lantern_stage", 0)):
+				0:
+					if leader_status == "done":
+						_line("Nox: Three lights failed when the storm crossed Duskhaven. Some were left for travellers; one marked a family's open door. I cannot decide which to rebuild first without knowing who relied on them. Will you investigate?")
+						_action("Help Nox · A Light for the Latecomer", _begin_dusk_lantern)
+				1: _line("Nox: Look for the damaged lanterns at the edge of the village. Their keepers left notes. One is guarded by a Hollow scout; if you retreat, you can return.")
+				2:
+					_line("Nox: The road light brought strangers here, and the door light told them someone would welcome them. We have enough glass for one new lamp now. A road lamp needs a keeper; a door lamp needs guides to meet people on the road. Which shall we build first?")
+					_action("Keep a road light with a keeper · learn Lantern Pulse", _finish_dusk_lantern.bind("road"))
+					_action("Light the open door and send guides · learn Lantern Pulse", _finish_dusk_lantern.bind("door"))
+				3: _line("Nox: The road light is tended in shifts. There is spare glass when the next storm comes." if str(Game.guard_story.get("dusk_lantern_choice", "")) == "road" else "Nox: The door is lit, and our guides meet travellers before they reach it. No one has to find the way alone.")
 		if dialogue_site_id == "ravenhold":
 			match int(Game.guard_story.get("raven_signal_stage", 0)):
 				0:
@@ -1184,6 +1198,16 @@ func _finish_homecoming() -> void:
 		_tab = "Epilogue"
 	else:
 		_status = "Hear the witnesses, resolve the Keeper's memory and return to Ashvale first."
+	_refresh()
+
+
+func _begin_dusk_lantern() -> void:
+	_status = "A Light for the Latecomer added to your journal." if Game.begin_dusk_lantern_story() else "Complete Nox's main quest first."
+	_refresh()
+
+
+func _finish_dusk_lantern(choice: String) -> void:
+	_status = "The light's future is chosen. Lantern Pulse is learned." if Game.finish_dusk_lantern_story(choice) else "Repair all three lanterns first."
 	_refresh()
 
 
