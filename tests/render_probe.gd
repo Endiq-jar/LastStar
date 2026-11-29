@@ -1362,7 +1362,7 @@ func _run() -> void:
 	Game.save_collection()
 	_log("INFO" if chronicle_ok else "FAIL", "25 gated story accounts, 14 regional arcs, finale choices and save compatibility=%s" % str(chronicle_ok))
 
-	# 140 authored resident side stories keep original IDs and rewards. Test
+	# 200 authored resident side stories keep original IDs and rewards. Test
 	# every real dialogue branch, one-time completion, old found saves and reload.
 	var resident_stories_before: Dictionary = Game.guard_story.duplicate(true)
 	var resident_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
@@ -1375,7 +1375,7 @@ func _run() -> void:
 	var resident_armor_before: bool = Game.owned_wayfarer_armor
 	Game.guard_story = {}
 	Game.settlement_quests = {}
-	var resident_stories_ok := menu != null and Game.RESIDENT_SIDE_STORIES.STORIES.size() == 140
+	var resident_stories_ok := menu != null and Game.RESIDENT_SIDE_STORIES.STORIES.size() == 200
 	var resident_titles := {}
 	if menu != null:
 		for resident_key in Game.RESIDENT_SIDE_STORIES.STORIES:
@@ -1436,9 +1436,9 @@ func _run() -> void:
 	Game.owned_wayfarer_armor = resident_armor_before
 	Game.save_collection()
 	Game.collection_changed.emit()
-	_log("INFO" if resident_stories_ok else "FAIL", "140 resident stories, 280 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
+	_log("INFO" if resident_stories_ok else "FAIL", "200 resident stories, 400 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
 
-	# One hundred actual quest investigations: test every streamed marker or
+	# Two hundred actual quest investigations: test every streamed marker or
 	# witness button, guarded retry, cross-settlement placement and gated item.
 	var expedition_story_before: Dictionary = Game.guard_story.duplicate(true)
 	var expedition_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
@@ -1453,8 +1453,20 @@ func _run() -> void:
 		var expedition_sites: Array = settlement_manager.get("_sites")
 		for expedition_site in expedition_sites:
 			var expedition_id := str(expedition_site["id"])
+			# All clues that can coexist at a destination have separate interaction
+			# ranges, and guarded scout spawns do not appear inside the shop stall.
+			var expedition_markers: Array = Game.RESIDENT_EXPEDITIONS.markers_for(expedition_id)
+			for marker_number in range(expedition_markers.size()):
+				var marker_info: Dictionary = expedition_markers[marker_number]
+				var marker_offset: Vector2 = Game.RESIDENT_EXPEDITIONS.marker_offset(int(marker_info["index"]))
+				for other_number in range(marker_number + 1, expedition_markers.size()):
+					var other_info: Dictionary = expedition_markers[other_number]
+					expedition_ok = expedition_ok and marker_offset.distance_to(Game.RESIDENT_EXPEDITIONS.marker_offset(int(other_info["index"]))) > 7.0
+				if str(marker_info["kind"]) == "guarded":
+					var scout_offset := marker_offset - marker_offset.normalized() * 5.0
+					expedition_ok = expedition_ok and scout_offset.distance_to(Vector2(40, 40)) > 5.0
 			var expedition_home: Node3D = settlement_manager.call("_build_site", expedition_site)
-			for expedition_index in range(5, 13):
+			for expedition_index in range(1, 18):
 				var expedition_spec: Dictionary = Game.RESIDENT_EXPEDITIONS.spec(expedition_id, expedition_index)
 				if expedition_spec.is_empty(): continue
 				var expedition_kind := str(expedition_spec["kind"])
@@ -1526,14 +1538,14 @@ func _run() -> void:
 			expedition_home.free()
 		menu.set("dialogue_site_id", "")
 		menu.set("dialogue_resident_index", 0)
-	expedition_ok = expedition_ok and expedition_counts == {"trace": 28, "guarded": 28, "witness": 28, "journey": 16} and expedition_retried
+	expedition_ok = expedition_ok and expedition_counts == {"trace": 52, "guarded": 56, "witness": 52, "journey": 40} and expedition_retried
 	expedition_actor.global_position = expedition_actor_before
 	Game.guard_story = expedition_story_before
 	Game.settlement_quests = expedition_quests_before
 	Game.save_collection()
 	Game.collection_changed.emit()
 	if settlement_manager != null: settlement_manager.call("_update_stream")
-	_log("INFO" if expedition_ok else "FAIL", "100 investigations: 28 traces, 28 guarded encounters, 28 witnesses, 16 journeys, retry and save=%s" % str(expedition_ok))
+	_log("INFO" if expedition_ok else "FAIL", "200 investigations: 52 traces, 56 guarded encounters, 52 witnesses, 40 journeys, retry and save=%s" % str(expedition_ok))
 
 	# Optional companion quest: real memorial interaction, prerequisites, both
 	# decisions, once-only reward, older clears and save persistence.

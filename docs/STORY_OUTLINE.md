@@ -444,3 +444,15 @@ with the destination, and the journal gives written directions. Quests accepted
 before this feature have no new gate, so active legacy saves retain their old
 flow; found and completed quests remain unchanged. The 100 stories still share
 four encounter patterns and existing scout assets rather than 100 bespoke levels.
+
+## Second hundred resident investigations
+
+Another 100 existing side quests now have an investigation step: the original
+40 authored resident stories plus 60 newly written ones. Across the full 200,
+there are 52 trace inspections, 56 retryable scout-guarded clues, 52 leader
+conversations and 40 cross-settlement evidence journeys. Each story retains two
+saved return choices and its existing reward. Clues at the same destination are
+spaced apart; guarded scouts appear towards the settlement center, away from the
+market stall. Pre-existing active saves continue without an added gate. These
+are 200 instances of four shared gameplay patterns, not bespoke levels or 200
+unique enemy designs.

@@ -56,7 +56,10 @@ func try_interact(actor: Node3D) -> bool:
 	_label.text = "Defeat the scout to examine the evidence"
 	var scout := SCOUT.new()
 	scout.name = "EvidenceScout"
-	scout.position = Vector3(5, 0.2, 0)
+	# Spawn towards the village center, away from the market stall at its
+	# outer corner; this also keeps the scout on the flat, walkable footprint.
+	var toward_center: Vector2 = -Game.RESIDENT_EXPEDITIONS.marker_offset(resident_index).normalized() * 5.0
+	scout.position = Vector3(toward_center.x, 0.2, toward_center.y)
 	add_child(scout)
 	scout.defeated.connect(_finish)
 	Game.toast.emit("A Hollow scout guards the evidence. Defeat it to investigate.")

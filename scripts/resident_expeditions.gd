@@ -1,5 +1,5 @@
 extends RefCounted
-## A second, playable investigation step for 100 existing resident quests.
+## A second, playable investigation step for 200 existing resident quests.
 ## The routing is deterministic; original resident and quest IDs are unchanged.
 const DATA := preload("res://scripts/settlement_data.gd")
 const STORIES := preload("res://scripts/resident_side_stories.gd")
@@ -7,14 +7,13 @@ const STORIES := preload("res://scripts/resident_side_stories.gd")
 
 static func spec(site_id: String, index: int) -> Dictionary:
 	if STORIES.get_story(site_id, index).is_empty(): return {}
-	if index < 5 or index > 12: return {}
-	if index == 12 and site_id not in ["ashvale", "capital"]: return {}
+	if index < 1 or index > 17: return {}
 	var kind := ""
 	match index:
-		5, 9: kind = "trace"
-		6, 10: kind = "guarded"
-		7, 11: kind = "witness"
-		8, 12: kind = "journey"
+		1, 5, 9, 13: kind = "trace"
+		2, 6, 10, 14, 17: kind = "guarded"
+		3, 7, 11, 15: kind = "witness"
+		4, 8, 12, 16: kind = "journey"
 		_: return {}
 	var destination := site_id
 	if kind == "journey":
@@ -43,19 +42,19 @@ static func objective(site_id: String, index: int) -> String:
 
 static func marker_offset(index: int) -> Vector2:
 	# Each role has its own position near the flat edge of the destination.
-	return DATA.quest_offset(index, "side").normalized() * 50.0
+	return DATA.quest_offset(index, "side").normalized().rotated(0.18 if index >= 11 else 0.0) * 50.0
 
 
 static var _markers_by_destination: Dictionary = {}
 
 
 static func markers_for(destination: String) -> Array:
-	# Build the small routing table once, rather than scanning 112 possible
+	# Build the small routing table once, rather than scanning 238 possible
 	# quests on every collection_changed signal for each loaded village.
 	if _markers_by_destination.is_empty():
 		for site in DATA.SITES:
 			var source_id := str(site["id"])
-			for index in range(5, 13):
+			for index in range(1, 18):
 				var info := spec(source_id, index)
 				if info.is_empty() or str(info["kind"]) == "witness": continue
 				var dest := str(info["destination"])

@@ -855,7 +855,7 @@ func _settlement_dialogue() -> void:
 	_line("%s — %s" % [resident["role"], site["lore"]])
 	if dialogue_resident_index == 0:
 		var leader_status: String = Game.settlement_quest_status(dialogue_site_id, "main", 0)
-		for investigation_index in range(5, 13):
+		for investigation_index in range(1, 18):
 			var investigation: Dictionary = Game.RESIDENT_EXPEDITIONS.spec(dialogue_site_id, investigation_index)
 			if not investigation.is_empty() and str(investigation["kind"]) == "witness" and Game.resident_investigation_pending(dialogue_site_id, investigation_index):
 				var investigation_story: Dictionary = Game.RESIDENT_SIDE_STORIES.get_story(dialogue_site_id, investigation_index)
