@@ -17,8 +17,12 @@ encounter quality. See `STORY_OUTLINE.md`, `MODEL_AUDIT.md` and
 - [x] Three cross-region/personal stories (Ilyra's patrol, Neri's harbour and
   Veya's lost Wander), and Frostmere's replayable defense, with saved choices and
   rewards. Neri and Veya can follow without duplicating their resident identities.
-- [ ] Verify The Last Caravan's streamed rescue, saved choice, cosmetic reward and
-  downstream dialogue in the latest CI and during a full gameplay review.
+- [x] The Last Caravan's streamed rescue, saved choice, cosmetic reward and
+  downstream dialogue have automated probe coverage (CI 46137597318 and
+  46139466643); a full gameplay review remains outstanding.
+- [x] The optional Bellwarden and eight inspectable settlement-choice outcomes
+  have automated save and interaction coverage (CI 46154020659 and 46215307184).
+  These reuse existing combat and simple props, not bespoke art or levels.
 - [x] All 14 leaders have authored dialogue for the existing side-quest stages;
   these are retrieval quests, not 14 bespoke encounters.
 - [x] Fourteen settlement pads are flat and stone-paved with no village entrance

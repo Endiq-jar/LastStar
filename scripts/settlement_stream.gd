@@ -202,7 +202,7 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 		var memorial := root.get_node_or_null("PatrolMemorial")
 		var needed := int(Game.guard_story.get("ilyra_arc_stage", 0)) in [1, 5]
 		if needed and memorial == null:
-			var pos: Vector2 = center + Vector2(-32, 8)
+			var pos: Vector2 = center + DATA.ASHVALE_MEMORIAL_OFFSET
 			var marker := PATROL_MEMORIAL.new()
 			marker.name = "PatrolMemorial"
 			marker.position = Vector3(pos.x, float(_world.call("_height", pos.x, pos.y)), pos.y)

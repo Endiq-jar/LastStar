@@ -32,6 +32,9 @@ static func by_id(id: String) -> Dictionary:
 const PAVING_HALF_SIZE := 56.0
 const FLAT_MARGIN := 8.0
 const TERRAIN_BLEND_WIDTH := 24.0
+# Away from the resident quest-item rings while remaining west of the centre.
+# Both the active memorial and its completed-story successor share this anchor.
+const ASHVALE_MEMORIAL_OFFSET := Vector2(-48, 25)
 const RESIDENT_COUNT := 20
 const FIRST_NAMES := ["Ari", "Bela", "Cira", "Daren", "Eli", "Fara", "Galen", "Hana", "Iven", "Jori", "Kira", "Lio", "Maren", "Navi", "Oren", "Pera", "Quin", "Risa", "Tavi"]
 const ROLES := ["baker", "apprentice", "gardener", "mason", "traveller", "weaver", "caretaker", "scribe", "courier", "forager", "carpenter", "musician", "cook", "herbalist", "hunter", "potter", "archivist", "trader", "watcher"]

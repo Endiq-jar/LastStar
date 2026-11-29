@@ -1964,6 +1964,14 @@ func _run() -> void:
 			var outcome_id := str(outcome_site["id"])
 			if not outcome_data.DEFINITIONS.has(outcome_id): continue
 			var outcome_definition: Dictionary = outcome_data.DEFINITIONS[outcome_id]
+			# Keep narrative markers clear of automatic quest-item pickups. A player
+			# approaching one should not accidentally collect a different quest.
+			var outcome_offset: Vector2 = outcome_definition["offset"]
+			for pickup_index in range(SETTLEMENTS.RESIDENT_COUNT):
+				for pickup_kind in ["main", "side"]:
+					outcomes_ok = outcomes_ok and outcome_offset.distance_to(SETTLEMENTS.quest_offset(pickup_index, pickup_kind)) >= 6.0
+			if outcome_id == "ashvale":
+				outcomes_ok = outcomes_ok and outcome_offset == SETTLEMENTS.ASHVALE_MEMORIAL_OFFSET
 			var outcome_sample: Node3D = settlement_manager.call("_build_site", outcome_site)
 			Game.guard_story = {}
 			settlement_manager.call("_sync_items_for_site", outcome_site, outcome_sample)

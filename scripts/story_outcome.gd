@@ -3,7 +3,7 @@ extends Node3D
 ## is streamed with its settlement and is derived entirely from old save flags.
 const DEFINITIONS := {
 	"ashvale": {
-		"stage_key": "ilyra_arc_stage", "stage": 4, "choice_key": "ilyra_arc_choice", "offset": Vector2(-32, 8),
+		"stage_key": "ilyra_arc_stage", "stage": 4, "choice_key": "ilyra_arc_choice", "offset": preload("res://scripts/settlement_data.gd").ASHVALE_MEMORIAL_OFFSET,
 		"names": {"label": "Patrol memorial", "message": "The patrol's names are inscribed here. Blank lines invite their families to add or correct the record.", "shape": "stone"},
 		"letters": {"label": "Family letter box", "message": "Mira keeps a box for families' replies. Each letter remains private unless its family chooses to share it.", "shape": "box"},
 	},
