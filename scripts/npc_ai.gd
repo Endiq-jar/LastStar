@@ -6,7 +6,7 @@ signal reply_ready(npc_key: String, reply_text: String, used_fallback: bool)
 
 const SECRET_SCRIPT_PATH := "res://scripts/npc_ai_secret.gd"
 const LOCAL_KEY_PATH := "user://gemini_api_key.txt"
-const MODELS := ["gemini-2.5-flash", "gemini-2.0-flash"]
+const MODELS: PackedStringArray = ["gemini-2.5-flash", "gemini-2.0-flash"]
 const MAX_HISTORY_TURNS := 8
 const MAX_REPLY_CHARS := 220
 
@@ -177,7 +177,7 @@ func ask_npc(npc_key: String, context: Dictionary, player_text: String) -> void:
 
 
 func _send_gemini_request(api_key: String) -> void:
-	var model := MODELS[clampi(_pending_model_idx, 0, MODELS.size() - 1)]
+	var model: String = MODELS[clampi(_pending_model_idx, 0, MODELS.size() - 1)]
 	var url := "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s" % [model, api_key.uri_encode()]
 	var contents: Array = []
 	var hist: Array = _histories.get(_pending_key, [])
@@ -327,7 +327,7 @@ static func offline_human_reply(ctx: Dictionary, player_msg: String) -> String:
 	elif _has_word(low, PackedStringArray(["ai", "bot", "robot", "gemini", "model"])):
 		reply = "haha what are you talking about - too much dust in the air out here if you ask me!"
 	else:
-		var snippets := [
+		var snippets: Array[String] = [
 			"yeah i hear you - things around %s have been busy lately & everyone feels it" % place,
 			"fair enough! out here in %s we mostly just take each day as it comes" % place,
 			"haha true! stop by %s anytime if you want a breather from the road!" % place,
