@@ -370,3 +370,14 @@ hairpin once, without changing the 105-Hollow count or finale gate. Tamsin's
 Ravenhold dialogue and the written ending remember the lost rear guard. This is
 a distinct optional encounter using an existing animated guardian and room, not
 a new custom boss model or bespoke level.
+
+## Settlement consequences
+
+Completed choices now leave inspectable, streamed objects: Ilyra's names or
+family-letter choice at Ashvale; Neri's crew bell or warning log at Tidefall;
+Bryn's paired-patrol roster or evacuation meeting point at Frostmere; and Zara's
+shelter chest or guide roster at Suncrest. These are derived from the existing
+quest stages and choices, so older completed saves receive the correct object
+without migration. They are narrative world consequences and do not grant
+additional items or currency. The models are simple low-poly props, not new
+cinematics or a replacement for the remaining bespoke side quests.

@@ -25,6 +25,7 @@ const ITEM := preload("res://scripts/settlement_item.gd")
 const HOUSE := preload("res://scripts/village_house.gd")
 const PROPS := preload("res://scripts/interior_props.gd")
 const PATROL_MEMORIAL := preload("res://scripts/patrol_memorial.gd")
+const STORY_OUTCOME := preload("res://scripts/story_outcome.gd")
 const LOST_WANDER := preload("res://scripts/lost_wander.gd")
 const VILLAGE_DEFENSE := preload("res://scripts/village_defense.gd")
 const STRANDED_CARAVAN := preload("res://scripts/stranded_caravan.gd")
@@ -162,6 +163,7 @@ func _leader_travelling(id: String) -> bool:
 func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 	var id: String = site["id"]
 	var center: Vector2 = site["resolved"]
+	_sync_story_outcome(id, center, root)
 	if id in ["tidefall", "lunareth"]:
 		var leader := root.get_node_or_null("Resident_00")
 		if _leader_travelling(id) and leader != null:
@@ -292,6 +294,24 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 		elif not needed and watch != null:
 			root.remove_child(watch)
 			watch.queue_free()
+
+
+func _sync_story_outcome(id: String, center: Vector2, root: Node3D) -> void:
+	var data: Dictionary = STORY_OUTCOME.current(id)
+	var marker := root.get_node_or_null("StoryOutcome")
+	# Replace the model if a save is loaded with a different valid decision.
+	if marker != null and (data.is_empty() or str(marker.get("choice")) != str(data["choice"])):
+		root.remove_child(marker)
+		marker.queue_free()
+		marker = null
+	if not data.is_empty() and marker == null:
+		var point: Vector2 = center + data["offset"]
+		var outcome := STORY_OUTCOME.new()
+		outcome.name = "StoryOutcome"
+		outcome.site_id = id
+		outcome.choice = str(data["choice"])
+		outcome.position = Vector3(point.x, float(_world.call("_height", point.x, point.y)), point.y)
+		root.add_child(outcome)
 
 
 func _add_village_ground(root: Node3D, center: Vector2) -> void:

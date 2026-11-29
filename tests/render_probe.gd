@@ -1948,6 +1948,60 @@ func _run() -> void:
 	if settlement_manager != null: settlement_manager.call("_update_stream")
 	_log("INFO" if orchard_ok else "FAIL", "Orchard echoes, choice, cutting, Rootward and save=%s" % str(orchard_ok))
 
+	# Four past decisions also leave inspectable, streamed physical outcomes.
+	# Exercise both branches and old saves with no new state or extra rewards.
+	var outcomes_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var outcomes_coins_before: int = Game.coins
+	var outcomes_light_before: int = Game.starlight
+	var outcomes_potions_before: int = Game.potions
+	var outcomes_ok := settlement_manager != null
+	var outcome_data = load("res://scripts/story_outcome.gd")
+	var outcome_actor := Node3D.new()
+	world.add_child(outcome_actor)
+	if settlement_manager != null:
+		var outcome_sites: Array = settlement_manager.get("_sites")
+		for outcome_site in outcome_sites:
+			var outcome_id := str(outcome_site["id"])
+			if not outcome_data.DEFINITIONS.has(outcome_id): continue
+			var outcome_definition: Dictionary = outcome_data.DEFINITIONS[outcome_id]
+			var outcome_sample: Node3D = settlement_manager.call("_build_site", outcome_site)
+			Game.guard_story = {}
+			settlement_manager.call("_sync_items_for_site", outcome_site, outcome_sample)
+			outcomes_ok = outcomes_ok and not outcome_sample.has_node("StoryOutcome")
+			var outcome_choices: Array = []
+			for outcome_key in outcome_definition:
+				if outcome_definition[outcome_key] is Dictionary: outcome_choices.append(outcome_key)
+			outcomes_ok = outcomes_ok and outcome_choices.size() == 2
+			for outcome_choice in outcome_choices:
+				Game.guard_story[str(outcome_definition["stage_key"])] = int(outcome_definition["stage"])
+				Game.guard_story[str(outcome_definition["choice_key"])] = str(outcome_choice)
+				Game.save_collection()
+				Game.guard_story = {}
+				Game.load_collection()
+				settlement_manager.call("_sync_items_for_site", outcome_site, outcome_sample)
+				var outcome_marker := outcome_sample.get_node_or_null("StoryOutcome") as Node3D
+				if outcome_marker != null:
+					outcomes_ok = outcomes_ok and str(outcome_marker.get("choice")) == str(outcome_choice) and outcome_marker.is_in_group("story_interaction")
+					outcome_actor.global_position = outcome_marker.global_position + Vector3(0, 0.2, 0)
+					outcomes_ok = bool(outcome_marker.call("try_interact", outcome_actor)) and outcomes_ok
+					var outcome_hud := world.get_node("HUD")
+					var outcome_toast := outcome_hud.get("_toast") as Label
+					outcomes_ok = outcomes_ok and outcome_toast != null and outcome_toast.text == str(outcome_definition[outcome_choice]["message"])
+					settlement_manager.call("_sync_items_for_site", outcome_site, outcome_sample)
+					outcomes_ok = outcomes_ok and outcome_sample.get_node_or_null("StoryOutcome") == outcome_marker
+				else: outcomes_ok = false
+			Game.guard_story[str(outcome_definition["choice_key"])] = "invalid"
+			settlement_manager.call("_sync_items_for_site", outcome_site, outcome_sample)
+			outcomes_ok = outcomes_ok and not outcome_sample.has_node("StoryOutcome")
+			outcome_sample.free()
+	else: outcomes_ok = false
+	outcomes_ok = outcomes_ok and Game.coins == outcomes_coins_before and Game.starlight == outcomes_light_before and Game.potions == outcomes_potions_before
+	outcome_actor.queue_free()
+	Game.guard_story = outcomes_story_before
+	Game.save_collection()
+	Game.collection_changed.emit()
+	_log("INFO" if outcomes_ok else "FAIL", "Eight persistent settlement story outcomes, interaction and old-save compatibility=%s" % str(outcomes_ok))
+
 	# Earned tier resonance is offensive only, derived from the existing clear
 	# flags, capped to the current encounter and reset when leaving.
 	var resonance_clears: Dictionary = Game.dungeon_clears.duplicate(true)
