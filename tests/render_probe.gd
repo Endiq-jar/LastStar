@@ -1704,7 +1704,7 @@ func _run() -> void:
 				Game.load_collection()
 				concord_ok = concord_ok and int(Game.guard_story.get("concord_stage", 0)) == concord_index + 1
 			else: concord_ok = false
-			_log("INFO", "Concord step %d button=%s stage=%d ok=%s" % [concord_index, str(concord_button != null), int(Game.guard_story.get("concord_stage", 0)), str(concord_ok)])
+			_log("INFO" if concord_ok else "FAIL", "Concord step %d button=%s stage=%d ok=%s" % [concord_index, str(concord_button != null), int(Game.guard_story.get("concord_stage", 0)), str(concord_ok)])
 			menu.call("close_menu")
 		menu.set("dialogue_site_id", "")
 	else: concord_ok = false
@@ -1714,7 +1714,7 @@ func _run() -> void:
 	Game.guard_story["concord_stage"] = 3
 	concord_ok = Game.finish_companion_concord("practice") and concord_ok
 	concord_ok = concord_ok and Game.story_ending() != concord_teach_ending and str(Game.guard_story.get("concord_choice", "")) == "practice"
-	_log("INFO", "Concord outcome ok=%s known=%s saved=%s" % [str(concord_ok), str(Game.wander.known("concord_ward")), str(Game.wander_levels.has("concord_ward"))])
+	_log("INFO" if concord_ok else "FAIL", "Concord outcome ok=%s known=%s saved=%s" % [str(concord_ok), str(Game.wander.known("concord_ward")), str(Game.wander_levels.has("concord_ward"))])
 	Game.guard_story["neri_following"] = true
 	Game.guard_story["veya_following"] = true
 	Game.guard_story["ilyra_following"] = true
@@ -1727,7 +1727,7 @@ func _run() -> void:
 	Game.shield_points = 0.0
 	veya_actor.call("_on_spell_cast", "concord_ward", Game.wander.spell("concord_ward"))
 	concord_ok = concord_ok and Game.shield_points >= 85.0 and float(concord_scout.get("_slow_remaining")) >= 3.0
-	_log("INFO", "Concord cast ok=%s shield=%.1f slow=%.1f" % [str(concord_ok), Game.shield_points, float(concord_scout.get("_slow_remaining"))])
+	_log("INFO" if concord_ok else "FAIL", "Concord cast ok=%s shield=%.1f slow=%.1f" % [str(concord_ok), Game.shield_points, float(concord_scout.get("_slow_remaining"))])
 	if neri != null and veya != null:
 		Game.energy = 0.0
 		neri.set("_support_cooldown", 0.0)
@@ -1737,7 +1737,7 @@ func _run() -> void:
 		veya.set("_support_cooldown", 0.0)
 		veya.call("_process", 0.1)
 		concord_ok = concord_ok and float(concord_scout.get("_slow_remaining")) >= 6.0
-		_log("INFO", "Concord Gifts ok=%s energy=%.1f slow=%.1f" % [str(concord_ok), Game.energy, float(concord_scout.get("_slow_remaining"))])
+		_log("INFO" if concord_ok else "FAIL", "Concord Gifts ok=%s energy=%.1f slow=%.1f" % [str(concord_ok), Game.energy, float(concord_scout.get("_slow_remaining"))])
 	else: concord_ok = false
 	var concord_ilyra := world.get_node_or_null("StarGuardIlyra") as Node3D
 	if concord_ilyra != null:
@@ -1746,7 +1746,7 @@ func _run() -> void:
 		concord_ilyra.set("_support_cooldown", 0.0)
 		concord_ilyra.call("_process", 0.1)
 		concord_ok = concord_ok and Game.current_hp() > concord_hp_cast and is_equal_approx(Game.current_hp(), minf(Game.max_hp(), concord_hp_cast + 145.0))
-		_log("INFO", "Concord Ilyra ok=%s before=%.1f after=%.1f paused=%s" % [str(concord_ok), concord_hp_cast, Game.current_hp(), str(Game.is_paused)])
+		_log("INFO" if concord_ok else "FAIL", "Concord Ilyra ok=%s before=%.1f after=%.1f paused=%s" % [str(concord_ok), concord_hp_cast, Game.current_hp(), str(Game.is_paused)])
 	else: concord_ok = false
 	concord_scout.queue_free()
 	veya_actor.global_position = concord_position_before
