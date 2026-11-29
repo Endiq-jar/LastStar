@@ -27,6 +27,7 @@ const PROPS := preload("res://scripts/interior_props.gd")
 const PATROL_MEMORIAL := preload("res://scripts/patrol_memorial.gd")
 const RAVEN_SIGNAL := preload("res://scripts/ravenhold_signal.gd")
 const DUSK_LANTERN := preload("res://scripts/dusk_lantern.gd")
+const RESIDENT_CLUE := preload("res://scripts/resident_clue.gd")
 const STORY_OUTCOME := preload("res://scripts/story_outcome.gd")
 const LOST_WANDER := preload("res://scripts/lost_wander.gd")
 const VILLAGE_DEFENSE := preload("res://scripts/village_defense.gd")
@@ -182,7 +183,7 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 		for kind in ["main", "side"]:
 			var node_name := "QuestItem_%02d_%s" % [index, kind]
 			var node := root.get_node_or_null(node_name)
-			var active: bool = Game.settlement_quest_status(id, kind, index) == "active"
+			var active: bool = Game.resident_item_available(id, kind, index)
 			if active and node == null:
 				var p: Vector2 = center + DATA.quest_offset(index, kind)
 				# Choose nearby dry ground if the ideal placement falls in water.
@@ -200,6 +201,26 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 			elif not active and node != null:
 				root.remove_child(node)
 				node.queue_free()
+	# Evidence streams with the destination settlement, not the quest giver.
+	# Thus travelling away discards a live encounter but never its saved result.
+	for evidence in Game.RESIDENT_EXPEDITIONS.markers_for(id):
+		var source_id := str(evidence["source"])
+		var evidence_index := int(evidence["index"])
+		var evidence_name := "Evidence_%s_%02d" % [source_id, evidence_index]
+		var evidence_node := root.get_node_or_null(evidence_name)
+		var evidence_needed: bool = Game.resident_investigation_pending(source_id, evidence_index)
+		if evidence_needed and evidence_node == null:
+			var point: Vector2 = center + Game.RESIDENT_EXPEDITIONS.marker_offset(evidence_index)
+			var marker := RESIDENT_CLUE.new()
+			marker.name = evidence_name
+			marker.source_id = source_id
+			marker.resident_index = evidence_index
+			marker.guarded = str(evidence["kind"]) == "guarded"
+			marker.position = Vector3(point.x, float(_world.call("_height", point.x, point.y)), point.y)
+			root.add_child(marker)
+		elif not evidence_needed and evidence_node != null:
+			root.remove_child(evidence_node)
+			evidence_node.queue_free()
 	if id == "duskhaven":
 		var lantern_offsets := [Vector2(-48, 25), Vector2(0, 50), Vector2(48, -25)]
 		for lantern_index in range(3):

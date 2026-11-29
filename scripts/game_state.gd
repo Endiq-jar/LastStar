@@ -170,6 +170,7 @@ const STORY_CHRONICLE := preload("res://scripts/story_chronicle.gd")
 const STORY_JOURNEY := preload("res://scripts/story_journey.gd")
 const REGIONAL_SIDE_STORIES := preload("res://scripts/regional_side_stories.gd")
 const RESIDENT_SIDE_STORIES := preload("res://scripts/resident_side_stories.gd")
+const RESIDENT_EXPEDITIONS := preload("res://scripts/resident_expeditions.gd")
 const OPTIONAL_DUNGEONS := preload("res://scripts/optional_dungeons.gd")
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -903,13 +904,17 @@ func accept_settlement_quest(site_id: String, kind: String, resident_index: int 
 	if settlement_quest_status(site_id, kind, resident_index) != "available":
 		return false
 	settlement_quests[_settlement_quest_key(site_id, kind, resident_index)] = "active"
+	if kind == "side" and not RESIDENT_EXPEDITIONS.spec(site_id, resident_index).is_empty():
+		var investigations: Dictionary = guard_story.get("resident_investigations", {})
+		investigations[_settlement_quest_key(site_id, kind, resident_index)] = false
+		guard_story["resident_investigations"] = investigations
 	save_collection()
 	collection_changed.emit()
 	return true
 
 
 func collect_settlement_item(site_id: String, kind: String, resident_index: int = 0) -> bool:
-	if settlement_quest_status(site_id, kind, resident_index) != "active":
+	if not resident_item_available(site_id, kind, resident_index):
 		return false
 	settlement_quests[_settlement_quest_key(site_id, kind, resident_index)] = "found"
 	save_collection()
@@ -917,7 +922,32 @@ func collect_settlement_item(site_id: String, kind: String, resident_index: int 
 	return true
 
 
-# Forty resident stories branch only at the return step. Original quest keys,
+# Only quests accepted after this feature receive an investigation flag. Old
+# active saves have no flag and retain their original immediately collectable
+# item, while old found/done saves and all original quest IDs remain unchanged.
+func resident_investigation_pending(site_id: String, index: int) -> bool:
+	if settlement_quest_status(site_id, "side", index) != "active": return false
+	if RESIDENT_EXPEDITIONS.spec(site_id, index).is_empty(): return false
+	var investigations: Dictionary = guard_story.get("resident_investigations", {})
+	var key := _settlement_quest_key(site_id, "side", index)
+	return investigations.has(key) and not bool(investigations[key])
+
+
+func resident_item_available(site_id: String, kind: String, index: int) -> bool:
+	return settlement_quest_status(site_id, kind, index) == "active" and (kind != "side" or not resident_investigation_pending(site_id, index))
+
+
+func complete_resident_investigation(site_id: String, index: int) -> bool:
+	if not resident_investigation_pending(site_id, index): return false
+	var investigations: Dictionary = guard_story.get("resident_investigations", {})
+	investigations[_settlement_quest_key(site_id, "side", index)] = true
+	guard_story["resident_investigations"] = investigations
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+# Authored resident stories branch at the return step. Original quest keys,
 # collectibles and rewards remain intact, including active/found/done old saves.
 func complete_resident_story(site_id: String, resident_index: int, choice: String) -> bool:
 	if RESIDENT_SIDE_STORIES.get_story(site_id, resident_index).is_empty() or not ["a", "b"].has(choice): return false

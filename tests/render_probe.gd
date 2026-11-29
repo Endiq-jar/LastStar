@@ -1388,6 +1388,10 @@ func _run() -> void:
 			resident_titles[resident_title] = true
 			resident_stories_ok = resident_stories_ok and not Game.complete_resident_story(resident_site, resident_index, "a")
 			var resident_accepted: bool = Game.accept_settlement_quest(resident_site, "side", resident_index)
+			if Game.resident_investigation_pending(resident_site, resident_index):
+				resident_stories_ok = resident_stories_ok and not Game.collect_settlement_item(resident_site, "side", resident_index)
+				var resident_evidence_done: bool = Game.complete_resident_investigation(resident_site, resident_index)
+				resident_stories_ok = resident_stories_ok and resident_evidence_done
 			var resident_collected: bool = Game.collect_settlement_item(resident_site, "side", resident_index)
 			resident_stories_ok = resident_stories_ok and resident_accepted and resident_collected and not Game.complete_resident_story(resident_site, resident_index, "invalid")
 			for resident_choice in ["a", "b"]:
@@ -1433,6 +1437,100 @@ func _run() -> void:
 	Game.save_collection()
 	Game.collection_changed.emit()
 	_log("INFO" if resident_stories_ok else "FAIL", "140 resident stories, 280 dialogue choices, one-time rewards and save compatibility=%s" % str(resident_stories_ok))
+
+	# One hundred actual quest investigations: test every streamed marker or
+	# witness button, guarded retry, cross-settlement placement and gated item.
+	var expedition_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var expedition_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
+	var expedition_actor := world.get_node("Player") as Node3D
+	var expedition_actor_before := expedition_actor.global_position
+	Game.guard_story = {}
+	Game.settlement_quests = {}
+	var expedition_ok := settlement_manager != null and menu != null
+	var expedition_counts := {"trace": 0, "guarded": 0, "witness": 0, "journey": 0}
+	var expedition_retried := false
+	if settlement_manager != null and menu != null:
+		var expedition_sites: Array = settlement_manager.get("_sites")
+		for expedition_site in expedition_sites:
+			var expedition_id := str(expedition_site["id"])
+			var expedition_home: Node3D = settlement_manager.call("_build_site", expedition_site)
+			for expedition_index in range(5, 13):
+				var expedition_spec: Dictionary = Game.RESIDENT_EXPEDITIONS.spec(expedition_id, expedition_index)
+				if expedition_spec.is_empty(): continue
+				var expedition_kind := str(expedition_spec["kind"])
+				expedition_counts[expedition_kind] += 1
+				var expedition_destination := str(expedition_spec["destination"])
+				var expedition_target_site: Dictionary = expedition_site
+				if expedition_destination != expedition_id:
+					for candidate_site in expedition_sites:
+						if str(candidate_site["id"]) == expedition_destination: expedition_target_site = candidate_site
+				var expedition_target: Node3D = expedition_home
+				if expedition_destination != expedition_id: expedition_target = settlement_manager.call("_build_site", expedition_target_site)
+				var expedition_started: bool = Game.accept_settlement_quest(expedition_id, "side", expedition_index)
+				expedition_ok = expedition_ok and expedition_started and Game.resident_investigation_pending(expedition_id, expedition_index) and not Game.collect_settlement_item(expedition_id, "side", expedition_index)
+				settlement_manager.call("_sync_items_for_site", expedition_site, expedition_home)
+				expedition_ok = expedition_ok and not expedition_home.has_node("QuestItem_%02d_side" % expedition_index)
+				if expedition_kind == "witness":
+					menu.set("dialogue_site_id", expedition_id)
+					menu.set("dialogue_resident_index", 0)
+					menu.call("open_menu", "Dialogue")
+					var expedition_body := menu.get("_body") as VBoxContainer
+					var expedition_button: Button = null
+					var expedition_button_text := "Ask about · " + Game.settlement_quest_title(expedition_id, "side", expedition_index)
+					for expedition_child in expedition_body.get_children():
+						if expedition_child is Button and expedition_child.text == expedition_button_text: expedition_button = expedition_child
+					if expedition_button != null: expedition_button.pressed.emit()
+					else: expedition_ok = false
+					menu.call("close_menu")
+				else:
+					settlement_manager.call("_sync_items_for_site", expedition_target_site, expedition_target)
+					var expedition_marker := expedition_target.get_node_or_null("Evidence_%s_%02d" % [expedition_id, expedition_index]) as Node3D
+					if expedition_marker != null:
+						expedition_actor.global_position = expedition_marker.global_position
+						expedition_ok = bool(expedition_marker.call("try_interact", expedition_actor)) and expedition_ok
+						if expedition_kind == "guarded":
+							expedition_ok = expedition_ok and bool(expedition_marker.get("_active")) and Game.resident_investigation_pending(expedition_id, expedition_index)
+							if not expedition_retried:
+								Game.respawned.emit()
+								expedition_actor.global_position = expedition_marker.global_position
+								expedition_ok = expedition_ok and not bool(expedition_marker.get("_active")) and Game.resident_investigation_pending(expedition_id, expedition_index)
+								expedition_ok = bool(expedition_marker.call("try_interact", expedition_actor)) and expedition_ok
+								expedition_retried = true
+							var expedition_scout: Node = null
+							for expedition_child in expedition_marker.get_children():
+								if expedition_child is CharacterBody3D and not expedition_child.is_queued_for_deletion(): expedition_scout = expedition_child
+							if expedition_scout != null: expedition_scout.call("take_hit", 10000.0, 0, Vector3.ZERO)
+							else: expedition_ok = false
+					else: expedition_ok = false
+				expedition_ok = expedition_ok and not Game.resident_investigation_pending(expedition_id, expedition_index) and Game.resident_item_available(expedition_id, "side", expedition_index) and not Game.complete_resident_investigation(expedition_id, expedition_index)
+				Game.guard_story = {}
+				Game.load_collection()
+				expedition_ok = expedition_ok and not Game.resident_investigation_pending(expedition_id, expedition_index) and Game.resident_item_available(expedition_id, "side", expedition_index)
+				settlement_manager.call("_sync_items_for_site", expedition_site, expedition_home)
+				var expedition_item: Node = expedition_home.get_node_or_null("QuestItem_%02d_side" % expedition_index)
+				if expedition_item != null: expedition_item.call("_on_body_entered", expedition_actor)
+				else: expedition_ok = false
+				expedition_ok = expedition_ok and Game.settlement_quest_status(expedition_id, "side", expedition_index) == "found"
+				if expedition_target != expedition_home: expedition_target.free()
+			# Old saves accepted before investigations existed must not gain a gate.
+			var legacy_key := "%s:5:side" % expedition_id
+			Game.settlement_quests[legacy_key] = "active"
+			var saved_investigations: Dictionary = Game.guard_story.get("resident_investigations", {})
+			saved_investigations.erase(legacy_key)
+			Game.guard_story["resident_investigations"] = saved_investigations
+			expedition_ok = expedition_ok and Game.resident_item_available(expedition_id, "side", 5)
+			Game.settlement_quests.erase(legacy_key)
+			expedition_home.free()
+		menu.set("dialogue_site_id", "")
+		menu.set("dialogue_resident_index", 0)
+	expedition_ok = expedition_ok and expedition_counts == {"trace": 28, "guarded": 28, "witness": 28, "journey": 16} and expedition_retried
+	expedition_actor.global_position = expedition_actor_before
+	Game.guard_story = expedition_story_before
+	Game.settlement_quests = expedition_quests_before
+	Game.save_collection()
+	Game.collection_changed.emit()
+	if settlement_manager != null: settlement_manager.call("_update_stream")
+	_log("INFO" if expedition_ok else "FAIL", "100 investigations: 28 traces, 28 guarded encounters, 28 witnesses, 16 journeys, retry and save=%s" % str(expedition_ok))
 
 	# Optional companion quest: real memorial interaction, prerequisites, both
 	# decisions, once-only reward, older clears and save persistence.

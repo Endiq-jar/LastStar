@@ -459,6 +459,7 @@ func _quests() -> void:
 					continue
 				any_quest = true
 				var detail := "Find nearby" if state == "active" else ("Return to resident" if state == "found" else "Complete")
+				if kind == "side" and state == "active" and Game.resident_investigation_pending(str(site["id"]), index): detail = Game.RESIDENT_EXPEDITIONS.objective(str(site["id"]), index)
 				_line("%s · %s · %s · %s: %s" % [site["name"], resident["name"], kind.capitalize(), Game.settlement_quest_title(str(site["id"]), kind, index), detail])
 	if not any_quest:
 		_line("Speak with residents in settlements to discover local quests.")
@@ -854,6 +855,11 @@ func _settlement_dialogue() -> void:
 	_line("%s — %s" % [resident["role"], site["lore"]])
 	if dialogue_resident_index == 0:
 		var leader_status: String = Game.settlement_quest_status(dialogue_site_id, "main", 0)
+		for investigation_index in range(5, 13):
+			var investigation: Dictionary = Game.RESIDENT_EXPEDITIONS.spec(dialogue_site_id, investigation_index)
+			if not investigation.is_empty() and str(investigation["kind"]) == "witness" and Game.resident_investigation_pending(dialogue_site_id, investigation_index):
+				var investigation_story: Dictionary = Game.RESIDENT_SIDE_STORIES.get_story(dialogue_site_id, investigation_index)
+				_action("Ask about · " + str(investigation_story["title"]), _hear_resident_witness.bind(dialogue_site_id, investigation_index))
 		var local_hook: String = str(Game.STORY_CHRONICLE.REGION_HOOKS.get(dialogue_site_id, ""))
 		var payoff: Array = Game.STORY_CHRONICLE.REGIONAL_PAYOFFS.get(dialogue_site_id, [])
 		if leader_status in ["available", "active"] and not local_hook.is_empty(): _line(local_hook)
@@ -1052,9 +1058,13 @@ func _settlement_dialogue() -> void:
 			match status:
 				"available":
 					_line(str(resident_story["available"]))
+					var investigate: String = Game.RESIDENT_EXPEDITIONS.objective(dialogue_site_id, dialogue_resident_index)
+					if not investigate.is_empty(): _line(investigate)
 					_line("Find the labelled %s near the settlement. Reward: %s." % [item, Game.settlement_reward_text(kind, dialogue_resident_index, dialogue_site_id)])
 					_action("Accept side quest · " + str(resident_story["title"]), _accept_settlement.bind(kind))
-				"active": _line("Please find my labelled %s near the settlement, then come back so we can decide what happens next." % item)
+				"active":
+					if Game.resident_investigation_pending(dialogue_site_id, dialogue_resident_index): _line(Game.RESIDENT_EXPEDITIONS.objective(dialogue_site_id, dialogue_resident_index))
+					else: _line("Please find my labelled %s near the settlement, then come back so we can decide what happens next." % item)
 				"found":
 					_line(str(resident_story["found"]))
 					_line("Both choices grant: " + Game.settlement_reward_text(kind, dialogue_resident_index, dialogue_site_id))
@@ -1090,6 +1100,13 @@ func _settlement_dialogue() -> void:
 
 func _accept_settlement(kind: String) -> void:
 	_status = "Quest accepted. Look for the glowing item near the settlement." if Game.accept_settlement_quest(dialogue_site_id, kind, dialogue_resident_index) else "Quest already accepted."
+	if kind == "side" and Game.resident_investigation_pending(dialogue_site_id, dialogue_resident_index): _status = Game.RESIDENT_EXPEDITIONS.objective(dialogue_site_id, dialogue_resident_index)
+	_refresh()
+
+
+func _hear_resident_witness(site_id: String, index: int) -> void:
+	var account: String = str(Game.RESIDENT_SIDE_STORIES.get_story(site_id, index).get("found", ""))
+	_status = account + " Find the labelled item near the settlement." if Game.complete_resident_investigation(site_id, index) else "The account is no longer needed."
 	_refresh()
 
 

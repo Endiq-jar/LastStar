@@ -1,0 +1,60 @@
+extends RefCounted
+## A second, playable investigation step for 100 existing resident quests.
+## The routing is deterministic; original resident and quest IDs are unchanged.
+const DATA := preload("res://scripts/settlement_data.gd")
+const STORIES := preload("res://scripts/resident_side_stories.gd")
+
+
+static func spec(site_id: String, index: int) -> Dictionary:
+	if STORIES.get_story(site_id, index).is_empty(): return {}
+	if index < 5 or index > 12: return {}
+	if index == 12 and site_id not in ["ashvale", "capital"]: return {}
+	var kind := ""
+	match index:
+		5, 9: kind = "trace"
+		6, 10: kind = "guarded"
+		7, 11: kind = "witness"
+		8, 12: kind = "journey"
+		_: return {}
+	var destination := site_id
+	if kind == "journey":
+		for i in range(DATA.SITES.size()):
+			if str(DATA.SITES[i]["id"]) == site_id:
+				destination = str(DATA.SITES[(i + 1) % DATA.SITES.size()]["id"])
+				break
+	return {"kind": kind, "destination": destination}
+
+
+static func objective(site_id: String, index: int) -> String:
+	var data := spec(site_id, index)
+	if data.is_empty(): return ""
+	var destination: Dictionary = DATA.by_id(str(data["destination"]))
+	match str(data["kind"]):
+		"trace": return "Inspect the marked evidence near %s before collecting the item." % str(destination["name"])
+		"guarded": return "Investigate the guarded evidence near %s and defeat its scout before collecting the item. You can retry after retreat." % str(destination["name"])
+		"witness": return "Ask %s in %s about the missing item before collecting it." % [str(destination["npc"]), str(destination["name"])]
+		"journey": return "Read the marked traveller's account near %s, then return to collect the item." % str(destination["name"])
+	return ""
+
+
+static func marker_offset(index: int) -> Vector2:
+	# Each role has its own position near the flat edge of the destination.
+	return DATA.quest_offset(index, "side").normalized() * 50.0
+
+
+static var _markers_by_destination: Dictionary = {}
+
+
+static func markers_for(destination: String) -> Array:
+	# Build the small routing table once, rather than scanning 112 possible
+	# quests on every collection_changed signal for each loaded village.
+	if _markers_by_destination.is_empty():
+		for site in DATA.SITES:
+			var source_id := str(site["id"])
+			for index in range(5, 13):
+				var info := spec(source_id, index)
+				if info.is_empty() or str(info["kind"]) == "witness": continue
+				var dest := str(info["destination"])
+				if not _markers_by_destination.has(dest): _markers_by_destination[dest] = []
+				_markers_by_destination[dest].append({"source": source_id, "index": index, "kind": info["kind"]})
+	return _markers_by_destination.get(destination, [])

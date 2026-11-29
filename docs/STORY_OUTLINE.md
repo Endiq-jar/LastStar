@@ -433,3 +433,14 @@ dialogue, bringing this authored resident-story set to 140. These retain the
 existing nearby-item retrieval and reward systems; they are not 100 newly built
 combat encounters. Old active or found quests can use the new return choices,
 and previously completed quests remain completed without inventing a choice.
+
+## Resident investigations
+
+The 100 newer authored resident quests now have a playable investigation step
+before their existing local item return: 28 trace inspections, 28 retryable
+scout-guarded clues, 28 conversations with settlement leaders, and 16 trips to
+an evidence marker in another settlement. Progress is saved, markers stream
+with the destination, and the journal gives written directions. Quests accepted
+before this feature have no new gate, so active legacy saves retain their old
+flow; found and completed quests remain unchanged. The 100 stories still share
+four encounter patterns and existing scout assets rather than 100 bespoke levels.

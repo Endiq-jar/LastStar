@@ -38,7 +38,7 @@ func _ready() -> void:
 
 
 func _sync() -> void:
-	var active: bool = Game.settlement_quest_status(site_id, quest_kind, resident_index) == "active"
+	var active: bool = Game.resident_item_available(site_id, quest_kind, resident_index)
 	visible = active
 	set_deferred("monitoring", active)
 
