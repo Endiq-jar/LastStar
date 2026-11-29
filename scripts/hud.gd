@@ -574,6 +574,9 @@ func _resume() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit and not event.is_action_pressed("pause"):
+		return
 	if event.is_action_pressed("interact") and not Game.is_paused:
 		_talk_to_guard()
 		get_viewport().set_input_as_handled()
@@ -662,17 +665,21 @@ func _open_npc_dialogue(npc: Node3D) -> void:
 		var cid := str(npc.get("companion_id"))
 		var home := str(Game.COMPANIONS.info(cid).get("home", ""))
 		if cid in ["prism", "nox", "delve", "aster"] and home != "":
+			_adventure_menu.set("dialogue_companion_id", "")
 			_adventure_menu.set("dialogue_site_id", home)
 			_adventure_menu.set("dialogue_resident_index", 0)
 			_open_adventure("Dialogue")
 		else:
-			_open_adventure("Companions")
+			_adventure_menu.set("dialogue_site_id", "")
+			_adventure_menu.set("dialogue_companion_id", cid)
+			_open_adventure("Dialogue")
 		return
 	var id := ""
 	var index := 0
 	if npc.get_script() != null and npc.get_script().resource_path in ["res://scripts/settler.gd", "res://scripts/neri_companion.gd", "res://scripts/veya_companion.gd"]:
 		id = str(npc.get("site_id"))
 		index = int(npc.get("resident_index"))
+	_adventure_menu.set("dialogue_companion_id", "")
 	_adventure_menu.set("dialogue_site_id", id)
 	_adventure_menu.set("dialogue_resident_index", index)
 	_open_adventure("Dialogue")

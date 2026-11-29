@@ -35,6 +35,7 @@ Thumbs.db
 *.keystore
 *.jks
 *_token*
+scripts/npc_ai_secret.gd
 !.github/workflows/*.yml
 
 # Android build template installed by `godot --install-android-build-template`

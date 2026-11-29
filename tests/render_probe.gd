@@ -5463,6 +5463,54 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 			hud_ok = false
 	_log("INFO" if hud_ok else "FAIL", "HUD bottom bar non-overlap=%s" % str(hud_ok))
 
+	# 6. NPC AI dialogue chat, human fallback & strict [a-z 0-9 - ! &] character filter
+	var npc_ai_script: GDScript = load("res://scripts/npc_ai.gd")
+	var strict_re := RegEx.new()
+	strict_re.compile("^[a-z0-9\\-!& ]+$")
+	var dirty_sample: String = "Hey! I'm Mira — saw 3 Slimes, hid the lamp... Are you OK? #AI *bot* @test\nLine 2"
+	var clean_sample: String = str(npc_ai_script.call("sanitize_reply", dirty_sample))
+	var npc_ai_ok: bool = not clean_sample.is_empty() and strict_re.search(clean_sample) != null
+	var fb_sample: String = str(npc_ai_script.call("offline_human_reply", {"name": "Mira", "place": "Ashvale", "role": "hearthkeeper", "sigils": 2, "slimes": 4}, "hey mira are the roads safe?"))
+	npc_ai_ok = npc_ai_ok and not fb_sample.is_empty() and strict_re.search(fb_sample) != null and not fb_sample.contains("assistant") and not fb_sample.contains("language model")
+	if hud != null:
+		var adv_menu := hud.get_node_or_null("Root/AdventureMenu")
+		if adv_menu != null:
+			adv_menu.set("dialogue_site_id", "ashvale")
+			adv_menu.set("dialogue_resident_index", 0)
+			adv_menu.set("dialogue_companion_id", "")
+			adv_menu.call("open_menu", "Dialogue")
+			var chat_panel := adv_menu.find_child("NpcChatPanel", true, false)
+			var chat_input := adv_menu.find_child("NpcChatInput", true, false) as LineEdit
+			var chat_send := adv_menu.find_child("NpcChatSend", true, false) as Button
+			var chat_log := adv_menu.find_child("NpcChatLog", true, false) as VBoxContainer
+			var ai_node: Node = adv_menu.get("_npc_ai")
+			if chat_panel != null and chat_input != null and chat_send != null and chat_log != null:
+				chat_input.text = "how is the village today?"
+				chat_send.pressed.emit()
+				var ai_wait := 0
+				while ai_wait < 40 and ai_node != null and bool(ai_node.call("is_busy")):
+					await get_tree().create_timer(0.1).timeout
+					ai_wait += 1
+				await get_tree().process_frame
+				var found_reply := false
+				for line_node in chat_log.get_children():
+					if line_node is Label:
+						var lt: String = (line_node as Label).text
+						if not lt.begins_with("you: ") and lt.contains(": "):
+							var body_part: String = lt.substr(lt.find(": ") + 2)
+							if not body_part.is_empty() and strict_re.search(body_part) != null:
+								found_reply = true
+				npc_ai_ok = npc_ai_ok and found_reply
+			else:
+				npc_ai_ok = false
+			var prev_mouse := Input.mouse_mode
+			adv_menu.call("close_menu")
+			adv_menu.set("dialogue_site_id", "")
+			if ai_node != null:
+				ai_node.set("_histories", {})
+			Input.mouse_mode = prev_mouse
+	_log("INFO" if npc_ai_ok else "FAIL", "NPC AI human chat, input/send & [a-z0-9-!&] filter=%s" % str(npc_ai_ok))
+
 	# Restore clean baseline probe state
 	Game.starlight = saved_starlight
 	Game.wander.levels = saved_levels

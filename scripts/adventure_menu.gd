@@ -3,15 +3,19 @@ extends Control
 
 signal closed
 const UI := preload("res://scripts/ui_style.gd")
+const NpcAI := preload("res://scripts/npc_ai.gd")
 const TABS := ["Character", "Companions", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
 const HOME_TABS := ["Wardrobe", "Profile", "Settings", "Shop"]
 const GAME_TABS := ["Inventory", "Character", "Quests", "Wish", "Level Up", "Story"]
 var home_mode := false
 var dialogue_site_id := ""
+var dialogue_companion_id := ""
 var shop_site_id := ""
 var dialogue_resident_index := 0
 const SETTLEMENTS := preload("res://scripts/settlement_data.gd")
 
+var _npc_ai: Node
+var _scroll: ScrollContainer
 var _body: VBoxContainer
 var _tab_buttons: Dictionary = {}
 var _header: Label
@@ -31,6 +35,13 @@ var _research_shape := 0
 var _research_reach := 0
 var _research_intensity := 0
 var _side_quest_site := "ashvale"
+var _chat_log_box: VBoxContainer
+var _chat_input: LineEdit
+var _chat_status: Label
+var _chat_npc_key := ""
+var _chat_npc_name := ""
+var _active_chat_context: Dictionary = {}
+var _settings_key_input: LineEdit
 const ITEM_ICONS := {
 	"Potion": preload("res://icons/items/potion.svg"),
 	"Moonstone": preload("res://icons/items/moonstone.svg"),
@@ -46,6 +57,10 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
+	_npc_ai = NpcAI.new()
+	_npc_ai.name = "NpcAI"
+	add_child(_npc_ai)
+	_npc_ai.connect("reply_ready", _on_npc_ai_reply)
 	_build()
 	Game.collection_changed.connect(_refresh)
 
@@ -121,6 +136,7 @@ func _build() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	content.add_child(scroll)
+	_scroll = scroll
 	_body = VBoxContainer.new()
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body.add_theme_constant_override("separation", 10)
@@ -129,6 +145,8 @@ func _build() -> void:
 func open_menu(tab: String = "Character") -> void:
 	if not TABS.has(tab):
 		tab = "Character"
+	if tab != "Dialogue":
+		dialogue_companion_id = ""
 	_tab = tab
 	_status = ""
 	visible = true
@@ -146,6 +164,10 @@ func open_settlement_shop(site_id: String) -> void:
 
 func close_menu() -> void:
 	shop_site_id = ""
+	dialogue_companion_id = ""
+	_chat_npc_key = ""
+	if _npc_ai != null:
+		_npc_ai.call("cancel_pending")
 	_binding_action = ""
 	visible = false
 	if not home_mode:
@@ -157,6 +179,7 @@ func close_menu() -> void:
 
 func _select(tab: String) -> void:
 	if tab != "Shop": shop_site_id = ""
+	if tab != "Dialogue": dialogue_companion_id = ""
 	_tab = tab
 	_status = ""
 	_refresh()
@@ -201,6 +224,10 @@ func _action_icon(text: String) -> String:
 func _refresh() -> void:
 	if _body == null or not visible:
 		return
+	_chat_log_box = null
+	_chat_input = null
+	_chat_status = null
+	_settings_key_input = null
 	for child in _body.get_children():
 		_body.remove_child(child)
 		child.queue_free()
@@ -648,6 +675,30 @@ func _settings() -> void:
 	for action in Game.REBIND_ACTIONS:
 		_action("%s   ·   %s" % [action.replace("_", " ").capitalize(), OS.get_keycode_string(Game.key_for_action(action))], _begin_binding.bind(action))
 	_action("Restore default keys", _reset_bindings)
+	_line("NPC CONVERSATIONS", 23, UI.ACCENT)
+	_line("Voice key status: %s" % NpcAI.key_source_label(), 15)
+	var key_row := HBoxContainer.new()
+	key_row.add_theme_constant_override("separation", 8)
+	_body.add_child(key_row)
+	_settings_key_input = LineEdit.new()
+	_settings_key_input.secret = true
+	_settings_key_input.placeholder_text = "Optional local Gemini API key"
+	_settings_key_input.custom_minimum_size = Vector2(0, 40)
+	_settings_key_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_line_edit(_settings_key_input)
+	key_row.add_child(_settings_key_input)
+	var save_key_btn := Button.new()
+	save_key_btn.text = "Save Key"
+	save_key_btn.custom_minimum_size = Vector2(104, 40)
+	UI.button(save_key_btn)
+	save_key_btn.pressed.connect(_save_local_gemini_key)
+	key_row.add_child(save_key_btn)
+	var clear_key_btn := Button.new()
+	clear_key_btn.text = "Clear"
+	clear_key_btn.custom_minimum_size = Vector2(78, 40)
+	UI.button(clear_key_btn)
+	clear_key_btn.pressed.connect(_clear_local_gemini_key)
+	key_row.add_child(clear_key_btn)
 
 
 func _slider(title: String, value: float, minimum: float, maximum: float, callback: Callable) -> void:
@@ -711,6 +762,9 @@ func _change_quality() -> void:
 
 
 func _dialogue() -> void:
+	if dialogue_companion_id != "":
+		_companion_dialogue()
+		return
 	if dialogue_site_id != "":
 		_settlement_dialogue()
 		return
@@ -823,6 +877,7 @@ func _dialogue() -> void:
 				_action("Preserve it for research · learn Tide Step", _resolve_hollow_memory.bind("study"))
 			else:
 				_line("Defeat the Warden in Ashvale Hollow, then interact with the chest to recover the fragment. You can leave and try again.")
+	_build_npc_chat_panel("ilyra", _ilyra_chat_context())
 
 
 func _epilogue() -> void:
@@ -1159,6 +1214,7 @@ func _settlement_dialogue() -> void:
 				_action("Return %s · reward %s" % [item, Game.settlement_reward_text(kind, dialogue_resident_index, dialogue_site_id)], _complete_settlement.bind(kind))
 			"done":
 				_line("%s quest: Thank you for returning the %s." % [title, item])
+	_build_npc_chat_panel("site:%s:%d" % [dialogue_site_id, dialogue_resident_index], _resident_chat_context(site, resident))
 
 
 func _accept_settlement(kind: String) -> void:
@@ -1544,6 +1600,7 @@ func _companions() -> void:
 				var chs: Dictionary = meta.get("choices", {})
 				for ckey in chs:
 					_action("%s · %s" % [str(meta["name"]), str(chs[ckey])], _complete_companion_quest.bind(cid, str(ckey)))
+		_action("Talk to %s" % str(meta["name"]), _open_companion_dialogue.bind(cid))
 
 
 func _toggle_companion_follow(id: String, following: bool) -> void:
@@ -1594,4 +1651,235 @@ func _accept_regional_quest(qid: String) -> void:
 func _complete_regional_quest(qid: String) -> void:
 	_status = "Side quest completed!" if Game.complete_regional_quest(qid) else "Quest not ready to claim yet."
 	_refresh()
+
+
+func _open_companion_dialogue(cid: String) -> void:
+	dialogue_site_id = ""
+	dialogue_companion_id = cid
+	_select("Dialogue")
+
+
+func _companion_dialogue() -> void:
+	var meta: Dictionary = Game.COMPANIONS.info(dialogue_companion_id)
+	if meta.is_empty():
+		_line("Companion unavailable.")
+		return
+	var cname := str(meta.get("name", dialogue_companion_id))
+	var bond := Game.companion_bond(dialogue_companion_id)
+	_line("%s  ·  %s" % [cname, str(meta.get("title", "Companion"))], 25, UI.ACCENT)
+	_line(str(meta.get("summary", "")))
+	_line("Element: %s   |   Home: %s   |   Bond: %d / 5" % [str(meta.get("element", "")), str(meta.get("home_name", "")), bond], 15, Color(0.84, 0.88, 1.0))
+	if bond >= 1 and bond <= 5:
+		var blines: Array = meta.get("bond_lines", [])
+		if bond - 1 < blines.size():
+			_line(str(blines[bond - 1]), 15, Color(0.86, 0.82, 0.96))
+	_action("Open Companions Roster", _select.bind("Companions"))
+	_build_npc_chat_panel("companion:%s" % dialogue_companion_id, _companion_chat_context(dialogue_companion_id))
+
+
+func _ilyra_chat_context() -> Dictionary:
+	var state_bits: Array[String] = []
+	state_bits.append("Player %s has %d of 12 sigils and defeated %d slimes." % [str(Game.character()["name"]), Game.sigils_collected, Game.slimes_defeated])
+	if bool(Game.guard_story.get("keeper_defeated", false)):
+		state_bits.append("The Keeper at the Last Seal was defeated.")
+	elif bool(Game.guard_story.get("seal_done", false)):
+		state_bits.append("The player recovered a star sigil for Ashvale.")
+	return {
+		"name": "Ilyra",
+		"role": "Star Guard watching Ashvale",
+		"place": "Ashvale",
+		"lore": "Ashvale keeps the first lamps lit for travellers leaving the shore.",
+		"world_state": " ".join(state_bits),
+		"sigils": Game.sigils_collected,
+		"slimes": Game.slimes_defeated,
+	}
+
+
+func _resident_chat_context(site: Dictionary, resident: Dictionary) -> Dictionary:
+	var main_st: String = Game.settlement_quest_status(dialogue_site_id, "main", dialogue_resident_index)
+	var side_st: String = Game.settlement_quest_status(dialogue_site_id, "side", dialogue_resident_index)
+	var state_text := "Player %s has %d sigils and %d slimes defeated. Main task: %s (%s). Side task: %s (%s)." % [
+		str(Game.character()["name"]), Game.sigils_collected, Game.slimes_defeated,
+		str(resident.get("main", "")), main_st, str(resident.get("side", "")), side_st]
+	return {
+		"name": str(resident.get("name", "villager")),
+		"role": str(resident.get("role", "villager")),
+		"place": str(site.get("name", "Elaris")),
+		"lore": str(site.get("lore", "")),
+		"world_state": state_text,
+		"sigils": Game.sigils_collected,
+		"slimes": Game.slimes_defeated,
+	}
+
+
+func _companion_chat_context(cid: String) -> Dictionary:
+	var meta: Dictionary = Game.COMPANIONS.info(cid)
+	var state_text := "Travelling with %s. Bond level %d of 5. Following: %s. Sigils %d of 12, slimes %d." % [
+		str(Game.character()["name"]), Game.companion_bond(cid),
+		"yes" if Game.companion_following(cid) else "no",
+		Game.sigils_collected, Game.slimes_defeated]
+	return {
+		"name": str(meta.get("name", cid)),
+		"role": str(meta.get("title", "travelling companion")),
+		"place": str(meta.get("home_name", "the road")),
+		"lore": str(meta.get("summary", "")),
+		"world_state": state_text,
+		"sigils": Game.sigils_collected,
+		"slimes": Game.slimes_defeated,
+	}
+
+
+func _build_npc_chat_panel(npc_key: String, ctx: Dictionary) -> void:
+	_chat_npc_key = npc_key
+	_chat_npc_name = str(ctx.get("name", "npc")).to_lower()
+	_active_chat_context = ctx.duplicate(true)
+	var box_panel := PanelContainer.new()
+	box_panel.name = "NpcChatPanel"
+	box_panel.add_theme_stylebox_override("panel", UI.panel(14.0, 0.88))
+	_body.add_child(box_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	box_panel.add_child(vbox)
+
+	var heading := Label.new()
+	heading.text = "CHAT · %s" % str(ctx.get("name", "NPC")).to_upper()
+	heading.add_theme_font_size_override("font_size", 15)
+	heading.add_theme_color_override("font_color", UI.ACCENT)
+	vbox.add_child(heading)
+
+	_chat_log_box = VBoxContainer.new()
+	_chat_log_box.name = "NpcChatLog"
+	_chat_log_box.add_theme_constant_override("separation", 5)
+	vbox.add_child(_chat_log_box)
+
+	var hist: Array = _npc_ai.call("history_for", npc_key) if _npc_ai != null else []
+	if hist.is_empty():
+		var hint := Label.new()
+		hint.name = "ChatEmptyHint"
+		hint.text = "say anything below to talk"
+		hint.add_theme_font_size_override("font_size", 14)
+		hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.86, 0.82))
+		_chat_log_box.add_child(hint)
+	else:
+		for turn in hist:
+			if turn is Dictionary:
+				_append_chat_line(str(turn.get("speaker", "")), str(turn.get("text", "")))
+
+	_chat_status = Label.new()
+	_chat_status.name = "NpcChatStatus"
+	_chat_status.visible = false
+	_chat_status.add_theme_font_size_override("font_size", 13)
+	_chat_status.add_theme_color_override("font_color", Color(0.74, 0.80, 0.96))
+	vbox.add_child(_chat_status)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	vbox.add_child(row)
+
+	_chat_input = LineEdit.new()
+	_chat_input.name = "NpcChatInput"
+	_chat_input.placeholder_text = "say something..."
+	_chat_input.max_length = 180
+	_chat_input.custom_minimum_size = Vector2(0, 42)
+	_chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_line_edit(_chat_input)
+	_chat_input.text_submitted.connect(_submit_npc_chat_line)
+	row.add_child(_chat_input)
+
+	var send_btn := Button.new()
+	send_btn.name = "NpcChatSend"
+	send_btn.text = "Send"
+	send_btn.custom_minimum_size = Vector2(92, 42)
+	UI.button(send_btn, true)
+	send_btn.pressed.connect(_submit_npc_chat)
+	row.add_child(send_btn)
+
+
+func _style_line_edit(edit: LineEdit) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.08, 0.08, 0.18, 0.94)
+	normal.border_color = Color(0.73, 0.74, 0.97, 0.68)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(5)
+	normal.content_margin_left = 12
+	normal.content_margin_right = 12
+	normal.content_margin_top = 6
+	normal.content_margin_bottom = 6
+	var focus := normal.duplicate() as StyleBoxFlat
+	focus.border_color = UI.ACCENT
+	edit.add_theme_stylebox_override("normal", normal)
+	edit.add_theme_stylebox_override("focus", focus)
+	edit.add_theme_color_override("font_color", UI.TEXT)
+	edit.add_theme_color_override("font_placeholder_color", Color(0.65, 0.68, 0.82, 0.75))
+	edit.add_theme_font_size_override("font_size", 15)
+
+
+func _append_chat_line(speaker: String, msg: String) -> void:
+	if _chat_log_box == null or not is_instance_valid(_chat_log_box):
+		return
+	var hint := _chat_log_box.get_node_or_null("ChatEmptyHint")
+	if hint != null:
+		hint.queue_free()
+	var line := Label.new()
+	line.text = "%s: %s" % [speaker, msg]
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.add_theme_font_size_override("font_size", 15)
+	var is_player := speaker == "you"
+	line.add_theme_color_override("font_color", Color(0.76, 0.86, 1.0) if is_player else UI.ACCENT)
+	_chat_log_box.add_child(line)
+	_scroll_to_bottom.call_deferred()
+
+
+func _scroll_to_bottom() -> void:
+	if _scroll != null and is_instance_valid(_scroll):
+		var vbar := _scroll.get_v_scroll_bar()
+		if vbar != null:
+			_scroll.scroll_vertical = int(vbar.max_value)
+
+
+func _submit_npc_chat_line(_submitted: String) -> void:
+	_submit_npc_chat()
+
+
+func _submit_npc_chat() -> void:
+	if _chat_input == null or not is_instance_valid(_chat_input) or _npc_ai == null:
+		return
+	var msg := _chat_input.text.strip_edges()
+	if msg == "":
+		return
+	_chat_input.text = ""
+	if _chat_input.is_inside_tree():
+		_chat_input.grab_focus()
+	_append_chat_line("you", msg)
+	if _chat_status != null and is_instance_valid(_chat_status):
+		_chat_status.text = "..."
+		_chat_status.visible = true
+	_npc_ai.call("ask_npc", _chat_npc_key, _active_chat_context, msg)
+
+
+func _on_npc_ai_reply(key: String, reply_text: String, _used_fallback: bool) -> void:
+	if not visible or _tab != "Dialogue" or key != _chat_npc_key:
+		return
+	if _chat_status != null and is_instance_valid(_chat_status):
+		_chat_status.visible = false
+		_chat_status.text = ""
+	_append_chat_line(_chat_npc_name, reply_text)
+
+
+func _save_local_gemini_key() -> void:
+	if _settings_key_input == null or not is_instance_valid(_settings_key_input):
+		return
+	if NpcAI.save_local_api_key(_settings_key_input.text):
+		_status = "Local NPC voice key saved."
+	else:
+		_status = "Enter a valid key before saving."
+	_refresh()
+
+
+func _clear_local_gemini_key() -> void:
+	NpcAI.clear_local_api_key()
+	_status = "Local NPC voice key cleared."
+	_refresh()
+
 

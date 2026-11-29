@@ -702,6 +702,13 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
           } >> "$GITHUB_ENV"
 
+      - name: Embed Gemini NPC key if secret set
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          python3 -c 'import json, os; k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip(); open("scripts/npc_ai_secret.gd", "w", encoding="utf-8").write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n") if k else None; print("::notice::Gemini NPC key embedded." if k else "::notice::No GEMINI_API_KEY secret set - offline fallback active.")'
+
       - name: Import project
         run: |
           set -euo pipefail
@@ -781,6 +788,10 @@ jobs:
           tail -40 /tmp/export.log
           echo "::error::Export failed with no APK (godot exit $CODE)"
           exit 1
+
+      - name: Clean embedded secret
+        if: always()
+        run: rm -f scripts/npc_ai_secret.gd
 
       - name: Upload export diagnostics
         if: always()
@@ -907,6 +918,13 @@ jobs:
           cp rust/target/release/liblaststar_native.so \
             addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
 
+      - name: Embed Gemini NPC key if secret set
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          python3 -c 'import json, os; k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip(); open("scripts/npc_ai_secret.gd", "w", encoding="utf-8").write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n") if k else None; print("::notice::Gemini NPC key embedded." if k else "::notice::No GEMINI_API_KEY secret set - offline fallback active.")'
+
       - name: Import project
         run: |
           set -euo pipefail
@@ -951,6 +969,10 @@ jobs:
               expected = "x86_64" if label == "x64" else "i386"
               assert arch == expected, "%s export is %s, wanted %s" % (path, arch, expected)
           EOF
+
+      - name: Clean embedded secret
+        if: always()
+        run: rm -f scripts/npc_ai_secret.gd
 
       - name: Upload desktop builds
         uses: actions/upload-artifact@v6.0.0
