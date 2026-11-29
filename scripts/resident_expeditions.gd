@@ -29,11 +29,15 @@ static func objective(site_id: String, index: int) -> String:
 	var data := spec(site_id, index)
 	if data.is_empty(): return ""
 	var destination: Dictionary = DATA.by_id(str(data["destination"]))
+	var offset := marker_offset(index)
+	var north_south := "south" if offset.y > 10.0 else ("north" if offset.y < -10.0 else "")
+	var east_west := "east" if offset.x > 10.0 else ("west" if offset.x < -10.0 else "")
+	var location := "about %d m %s%s of %s's center" % [roundi(offset.length()), north_south, east_west, str(destination["name"])]
 	match str(data["kind"]):
-		"trace": return "Inspect the marked evidence near %s before collecting the item." % str(destination["name"])
-		"guarded": return "Investigate the guarded evidence near %s and defeat its scout before collecting the item. You can retry after retreat." % str(destination["name"])
+		"trace": return "Inspect the marked evidence %s before collecting the item." % location
+		"guarded": return "Investigate the guarded evidence %s and defeat its scout before collecting the item. You can retry after retreat." % location
 		"witness": return "Ask %s in %s about the missing item before collecting it." % [str(destination["npc"]), str(destination["name"])]
-		"journey": return "Read the marked traveller's account near %s, then return to collect the item." % str(destination["name"])
+		"journey": return "Read the marked traveller's account %s, then return to collect the item." % location
 	return ""
 
 

@@ -1460,6 +1460,9 @@ func _run() -> void:
 				var expedition_kind := str(expedition_spec["kind"])
 				expedition_counts[expedition_kind] += 1
 				var expedition_destination := str(expedition_spec["destination"])
+				var expedition_directions: String = Game.RESIDENT_EXPEDITIONS.objective(expedition_id, expedition_index)
+				expedition_ok = expedition_ok and str(SETTLEMENTS.by_id(expedition_destination)["name"]) in expedition_directions
+				if expedition_kind != "witness": expedition_ok = expedition_ok and "50 m " in expedition_directions
 				var expedition_target_site: Dictionary = expedition_site
 				if expedition_destination != expedition_id:
 					for candidate_site in expedition_sites:
