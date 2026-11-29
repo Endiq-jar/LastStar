@@ -28,6 +28,7 @@ extends Node3D
 
 ## The whole map, metres across. The playable core is the middle half of it.
 const BIOMES := preload("res://scripts/biome_regions.gd")
+const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 const SETTLEMENTS := preload("res://scripts/settlement_data.gd")
 const VILLAGE_FLAT_HALF_SIZE := SETTLEMENTS.PAVING_HALF_SIZE + SETTLEMENTS.FLAT_MARGIN
 const VILLAGE_BLEND_HALF_SIZE := VILLAGE_FLAT_HALF_SIZE + SETTLEMENTS.TERRAIN_BLEND_WIDTH
@@ -501,8 +502,6 @@ func _near_window_half() -> float:
 func _build_near(key: Vector2i) -> void:
 	if _near.has(key):
 		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var step := NEAR_TILE / float(NEAR_QUADS)
 	var x0 := float(key.x) * NEAR_TILE
 	var z0 := float(key.y) * NEAR_TILE
@@ -511,27 +510,32 @@ func _build_near(key: Vector2i) -> void:
 	for gz in range(NEAR_QUADS + 1):
 		for gx in range(NEAR_QUADS + 1):
 			pts[gz * (NEAR_QUADS + 1) + gx] = _surface_point(x0 + gx * step, z0 + gz * step)
-	var row := NEAR_QUADS + 1
-	for gz in range(NEAR_QUADS):
-		for gx in range(NEAR_QUADS):
-			var p00 := pts[gz * row + gx]
-			var p10 := pts[gz * row + gx + 1]
-			var p01 := pts[(gz + 1) * row + gx]
-			var p11 := pts[(gz + 1) * row + gx + 1]
-			# Winding: Godot computes a triangle normal as (p1-p3) x (p1-p2), so
-			# (p00,p01,p10) produced a DOWNWARD normal - an invisible, inside-out
-			# surface. Counter-clockwise from above is the correct order.
-			for v in [p00, p10, p01, p10, p11, p01]:
-				st.set_uv(Vector2(v.x, v.z) * 0.02)
-				st.add_vertex(v)
-	# Skirts: a wall dropping 6 m from each edge, so the 4 m near mesh and the
-	# 32 m mid mesh cannot show a sliver of sky at the seam between them.
-	_add_skirts(st, pts, row, x0, z0, step)
-	st.generate_normals()
+	var near_mesh: Mesh = NativeBridge.build_terrain_array_mesh(pts, NEAR_QUADS, 6.0)
+	if near_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var row := NEAR_QUADS + 1
+		for gz in range(NEAR_QUADS):
+			for gx in range(NEAR_QUADS):
+				var p00 := pts[gz * row + gx]
+				var p10 := pts[gz * row + gx + 1]
+				var p01 := pts[(gz + 1) * row + gx]
+				var p11 := pts[(gz + 1) * row + gx + 1]
+				# Winding: Godot computes a triangle normal as (p1-p3) x (p1-p2), so
+				# (p00,p01,p10) produced a DOWNWARD normal - an invisible, inside-out
+				# surface. Counter-clockwise from above is the correct order.
+				for v in [p00, p10, p01, p10, p11, p01]:
+					st.set_uv(Vector2(v.x, v.z) * 0.02)
+					st.add_vertex(v)
+		# Skirts: a wall dropping 6 m from each edge, so the 4 m near mesh and the
+		# 32 m mid mesh cannot show a sliver of sky at the seam between them.
+		_add_skirts(st, pts, row, x0, z0, step)
+		st.generate_normals()
+		near_mesh = st.commit()
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Near_%d_%d" % [key.x, key.y]
-	mi.mesh = st.commit()
+	mi.mesh = near_mesh
 	mi.material_override = _material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)

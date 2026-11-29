@@ -1,4 +1,6 @@
 extends Node3D
+
+const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 ## A carpet of grass over the entire valley.
 ##
 ## Grass "everywhere" cannot mean one MultiMesh with a million instances: the
@@ -340,48 +342,104 @@ func _build_chunk(key: Vector2i) -> void:
 	# visible rows. Each card is independent, so a rejection costs one card.
 	var per_side := maxi(1, int(ceil(sqrt(float(count)))))
 	var cell := CHUNK_SIZE / float(per_side)
-	for gz in range(per_side):
-		for gx in range(per_side):
-			_tried += 1
-			var x := origin_x + (float(gx) + rng.randf()) * cell
-			var z := origin_z + (float(gz) + rng.randf()) * cell
-			if (_terrain.has_method("is_path") and _terrain.is_path(x, z)) or (_terrain.has_method("is_village_ground") and _terrain.is_village_ground(x, z)):
-				continue
-			# surface_height_at(), not get_height_at(): the grass has to sit on the
-			# bumpy mesh the camera actually sees, not on the smooth analytic field
-			# the collision uses. Those differ by up to the sagitta of a 3 m triangle,
-			# which is exactly enough for a tuft to hover with air under it.
-			var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
-				else _terrain.get_height_at(x, z)
-			# Grass grows on gentle ground above the shoreline, not on cliffs and
-			# not on the high rock/snow bands. 92 m is where the terrain shader's
-			# own rock blend takes over, so the two agree instead of leaving a gap.
-			if h > 92.0:
-				_rej_height += 1
-				continue
-			# 0.78 (~38 degrees) keeps blades off cliffs and scree without
-			# stopping the meadow wherever the ground starts to rise.
-			if _terrain.get_slope_at(x, z) > 0.78:
-				_rej_slope += 1
-				continue
-			# Actual water, not a circle around it, plus a dry margin so blades do
-			# not poke through the surface.
-			if _terrain.is_underwater(x, z) or h < SEA_MARGIN:
-				_rej_water += 1
-				continue
-			# Every card is the same size and the same kind of card, so the only
-			# variation is height, yaw and a small tilt. No per-cluster bias: at
-			# this density the field is read as a surface, and any per-cluster
-			# structure in it reads as polka dots.
-			var s2 := rng.randf_range(0.80, 1.20) * height_scale
-			var yaw := rng.randf() * TAU
-			var tilt := rng.randf_range(-0.10, 0.10)
+	var total := per_side * per_side
+	if NativeBridge.is_available() and total > 0:
+		var xs := PackedFloat32Array()
+		var zs := PackedFloat32Array()
+		var hs := PackedFloat32Array()
+		var slopes := PackedFloat32Array()
+		var blocked := PackedInt32Array()
+		var s2s := PackedFloat32Array()
+		var yaws := PackedFloat32Array()
+		var tilts := PackedFloat32Array()
+		xs.resize(total)
+		zs.resize(total)
+		hs.resize(total)
+		slopes.resize(total)
+		blocked.resize(total)
+		s2s.resize(total)
+		yaws.resize(total)
+		tilts.resize(total)
+		var idx := 0
+		for gz in range(per_side):
+			for gx in range(per_side):
+				_tried += 1
+				var x := origin_x + (float(gx) + rng.randf()) * cell
+				var z := origin_z + (float(gz) + rng.randf()) * cell
+				var is_blk := (_terrain.has_method("is_path") and _terrain.is_path(x, z)) \
+					or (_terrain.has_method("is_village_ground") and _terrain.is_village_ground(x, z))
+				var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
+					else _terrain.get_height_at(x, z)
+				var slp: float = _terrain.get_slope_at(x, z)
+				var water: bool = _terrain.is_underwater(x, z)
+				if h > 92.0:
+					_rej_height += 1
+				elif slp > 0.78:
+					_rej_slope += 1
+				elif water or h < SEA_MARGIN:
+					_rej_water += 1
+				if is_blk or water:
+					blocked[idx] = 1
+				xs[idx] = x
+				zs[idx] = z
+				hs[idx] = h
+				slopes[idx] = slp
+				s2s[idx] = rng.randf_range(0.80, 1.20) * height_scale
+				yaws[idx] = rng.randf() * TAU
+				tilts[idx] = rng.randf_range(-0.10, 0.10)
+				idx += 1
+		var kept := NativeBridge.filter_grass_candidates(xs, zs, hs, slopes, blocked, SEA_MARGIN)
+		for k in kept:
+			var s2 := s2s[k]
+			var yaw := yaws[k]
+			var tilt := tilts[k]
 			var basis := Basis(Vector3.UP, yaw)
 			basis = basis * Basis(Vector3(cos(yaw), 0.0, sin(yaw)), tilt)
 			basis = basis.scaled(Vector3(s2, s2, s2))
-			# The card's origin is at its root, so it goes straight on the ground.
-			# The 2 cm sink hides the seam where the lowest blades meet the terrain.
-			made.append(Transform3D(basis, Vector3(x, h - 0.02, z)))
+			made.append(Transform3D(basis, Vector3(xs[k], hs[k] - 0.02, zs[k])))
+	else:
+		for gz in range(per_side):
+			for gx in range(per_side):
+				_tried += 1
+				var x := origin_x + (float(gx) + rng.randf()) * cell
+				var z := origin_z + (float(gz) + rng.randf()) * cell
+				if (_terrain.has_method("is_path") and _terrain.is_path(x, z)) or (_terrain.has_method("is_village_ground") and _terrain.is_village_ground(x, z)):
+					continue
+				# surface_height_at(), not get_height_at(): the grass has to sit on the
+				# bumpy mesh the camera actually sees, not on the smooth analytic field
+				# the collision uses. Those differ by up to the sagitta of a 3 m triangle,
+				# which is exactly enough for a tuft to hover with air under it.
+				var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
+					else _terrain.get_height_at(x, z)
+				# Grass grows on gentle ground above the shoreline, not on cliffs and
+				# not on the high rock/snow bands. 92 m is where the terrain shader's
+				# own rock blend takes over, so the two agree instead of leaving a gap.
+				if h > 92.0:
+					_rej_height += 1
+					continue
+				# 0.78 (~38 degrees) keeps blades off cliffs and scree without
+				# stopping the meadow wherever the ground starts to rise.
+				if _terrain.get_slope_at(x, z) > 0.78:
+					_rej_slope += 1
+					continue
+				# Actual water, not a circle around it, plus a dry margin so blades do
+				# not poke through the surface.
+				if _terrain.is_underwater(x, z) or h < SEA_MARGIN:
+					_rej_water += 1
+					continue
+				# Every card is the same size and the same kind of card, so the only
+				# variation is height, yaw and a small tilt. No per-cluster bias: at
+				# this density the field is read as a surface, and any per-cluster
+				# structure in it reads as polka dots.
+				var s2 := rng.randf_range(0.80, 1.20) * height_scale
+				var yaw := rng.randf() * TAU
+				var tilt := rng.randf_range(-0.10, 0.10)
+				var basis := Basis(Vector3.UP, yaw)
+				basis = basis * Basis(Vector3(cos(yaw), 0.0, sin(yaw)), tilt)
+				basis = basis.scaled(Vector3(s2, s2, s2))
+				# The card's origin is at its root, so it goes straight on the ground.
+				# The 2 cm sink hides the seam where the lowest blades meet the terrain.
+				made.append(Transform3D(basis, Vector3(x, h - 0.02, z)))
 	if made.is_empty():
 		return
 	multimesh.instance_count = made.size()

@@ -1,4 +1,6 @@
 extends Node
+
+const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 ## Asynchronous path-traced entity occlusion culling.
 ##
 ## The renderer only rejects what is outside the *view*, so every slime, sigil
@@ -348,6 +350,28 @@ func _launch() -> void:
 func _run_probe(snap: Dictionary, samples: PackedVector3Array,
 		ranges: PackedInt32Array, results: Array) -> void:
 	var count := ranges.size() - 1
+	if count <= 0:
+		return
+	var native_res: PackedInt32Array = NativeBridge.eval_visibility_batch(
+		snap["viewer"],
+		snap["forward"],
+		float(snap["near_hold"]),
+		float(snap["far_cull"]),
+		float(snap["behind_cull"]),
+		int(snap["grid_n"]),
+		float(snap["grid_step"]),
+		snap["grid_center"],
+		snap["heights"],
+		snap["boxes"],
+		samples,
+		ranges
+	)
+	if native_res.size() == count:
+		_lock.lock()
+		for i in range(count):
+			results[i] = 1.0 if native_res[i] != 0 else 0.0
+		_lock.unlock()
+		return
 	for i in range(count):
 		var first := ranges[i]
 		var last := ranges[i + 1]
@@ -777,10 +801,28 @@ func self_test() -> Dictionary:
 	if not _visibility_of(snap, Vector3(-34.0, 1.0, 40.0), _sample_points(Vector3(-34.0, 1.0, 40.0), Vector3(0, 0, 1), 0.6, 1.3)):
 		failures.append("an entity inside the near hold was reported hidden")
 
+	if NativeBridge.is_available():
+		var batch_pts := PackedVector3Array()
+		var batch_ranges := PackedInt32Array([0])
+		for pos in [
+			Vector3(-20.0, 1.0, 40.0),
+			Vector3(40.0, 1.0, 40.0),
+			Vector3(400.0, 1.0, 40.0),
+			Vector3(-34.0, 1.0, 40.0),
+		]:
+			var spts := _sample_points(pos, Vector3(0, 0, 1), 0.6, 1.3)
+			batch_pts.append_array(spts)
+			batch_ranges.append(batch_pts.size())
+		var native_vis: PackedInt32Array = NativeBridge.eval_visibility_batch(
+			snap["viewer"], snap["forward"], NEAR_HOLD, FAR_CULL, BEHIND_CULL,
+			n, step, Vector2.ZERO, heights, boxes, batch_pts, batch_ranges)
+		if native_vis.size() != 4 or native_vis[0] != 1 or native_vis[1] != 0 or native_vis[2] != 0 or native_vis[3] != 1:
+			failures.append("LastStarNative.eval_visibility_batch mismatch: %s" % str(native_vis))
+
 	var checks := 12
 	return {
 		"ok": failures.is_empty(),
-		"summary": "%d/%d predicate checks passed (wall, ridge, roof, near/far/behind)" % [
-			checks - failures.size(), checks],
+		"summary": "%d/%d predicate checks passed (wall, ridge, roof, near/far/behind; backend=%s)" % [
+			checks - failures.size(), checks, NativeBridge.backend_info()],
 		"failures": failures,
 	}

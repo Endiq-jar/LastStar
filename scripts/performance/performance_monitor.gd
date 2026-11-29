@@ -3,6 +3,7 @@ extends PanelContainer
 ## GPU timestamps. Frame samples are collected only while this panel is open.
 
 const UI := preload("res://scripts/ui_style.gd")
+const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 
 var _label: Label
 var _frames: Array[float] = []
@@ -66,7 +67,7 @@ func _refresh_text(delta: float) -> void:
 		"Draws %d | triangles %d | visible enemies %d\n" +
 		"Active physics %d | engine RAM %.1f MB\n" +
 		"Video %.1f MB | textures %.1f MB | 3D scale %.2f\n" +
-		"Last terrain chunk %s | temperature n/a\n" +
+		"Last terrain chunk %s | %s\n" +
 		"Shader compile timing n/a") % [
 		Performance.get_monitor(Performance.TIME_FPS), delta * 1000.0, low,
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
@@ -77,4 +78,4 @@ func _refresh_text(delta: float) -> void:
 		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
-		viewport.scaling_3d_scale, chunk]
+		viewport.scaling_3d_scale, chunk, NativeBridge.backend_info()]

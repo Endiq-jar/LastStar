@@ -53,3 +53,8 @@ __pycache__/
 # drawn from the committed sources and never referenced by the game.
 _*.png
 _*_preview.png
+
+# Rust GDExtension build outputs (compiled cleanly in CI / local cargo)
+rust/target/
+addons/laststar_native/bin/
+

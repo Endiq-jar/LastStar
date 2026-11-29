@@ -101,6 +101,21 @@ jobs:
             && echo "::notice::Android preset requests ETC2/ASTC textures." \
             || echo "::error::export_presets.cfg texture_format/etc2_astc must be true"
 
+      - name: Build and test Rust GDExtension (Linux x86_64)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          cargo test --manifest-path rust/Cargo.toml
+          cargo build --manifest-path rust/Cargo.toml --release
+          mkdir -p addons/laststar_native/bin
+          cp rust/target/release/liblaststar_native.so \
+            addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
+          ls -lh addons/laststar_native/bin
+
       - name: Import project + boot main scene headlessly
         run: |
           set -uo pipefail
@@ -575,6 +590,27 @@ jobs:
           "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
             "cmake;3.22.1" "ndk;23.2.8568313" | tail -5
 
+      - name: Build Rust GDExtension (Android arm64-v8a + host Linux)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add aarch64-linux-android
+          NDK_BIN="${ANDROID_SDK_ROOT}/ndk/23.2.8568313/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android21-clang" \
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android21-clang" \
+            cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android
+          cargo build --manifest-path rust/Cargo.toml --release
+          mkdir -p addons/laststar_native/bin
+          cp rust/target/aarch64-linux-android/release/liblaststar_native.so \
+            addons/laststar_native/bin/liblaststar_native.android.arm64.so
+          cp rust/target/release/liblaststar_native.so \
+            addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
+          ls -lh addons/laststar_native/bin
+
       - name: Install the shared debug keystore
         run: |
           set -euo pipefail
@@ -857,6 +893,19 @@ jobs:
           fi
           mkdir -p "$HOME/.local/share/godot/export_templates"
           ln -sfn /opt/godot-templates "$HOME/.local/share/godot/export_templates/${GODOT_VERSION_DIR}"
+
+      - name: Build Rust GDExtension (Linux x86_64)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          cargo build --manifest-path rust/Cargo.toml --release
+          mkdir -p addons/laststar_native/bin
+          cp rust/target/release/liblaststar_native.so \
+            addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
 
       - name: Import project
         run: |
