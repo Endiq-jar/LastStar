@@ -25,6 +25,7 @@ const ITEM := preload("res://scripts/settlement_item.gd")
 const HOUSE := preload("res://scripts/village_house.gd")
 const PROPS := preload("res://scripts/interior_props.gd")
 const PATROL_MEMORIAL := preload("res://scripts/patrol_memorial.gd")
+const RAVEN_SIGNAL := preload("res://scripts/ravenhold_signal.gd")
 const STORY_OUTCOME := preload("res://scripts/story_outcome.gd")
 const LOST_WANDER := preload("res://scripts/lost_wander.gd")
 const VILLAGE_DEFENSE := preload("res://scripts/village_defense.gd")
@@ -198,6 +199,22 @@ func _sync_items_for_site(site: Dictionary, root: Node3D) -> void:
 			elif not active and node != null:
 				root.remove_child(node)
 				node.queue_free()
+	if id == "ravenhold":
+		var signal_offsets := [Vector2(-48, 25), Vector2(0, 50), Vector2(48, -25)]
+		for signal_index in range(3):
+			var signal_name := "RavenSignal%d" % signal_index
+			var signal := root.get_node_or_null(signal_name)
+			var signal_needed := int(Game.guard_story.get("raven_signal_stage", 0)) == 1
+			if signal_needed and signal == null:
+				var point: Vector2 = center + signal_offsets[signal_index]
+				var marker := RAVEN_SIGNAL.new()
+				marker.name = signal_name
+				marker.signal_index = signal_index
+				marker.position = Vector3(point.x, float(_world.call("_height", point.x, point.y)), point.y)
+				root.add_child(marker)
+			elif not signal_needed and signal != null:
+				root.remove_child(signal)
+				signal.queue_free()
 	if id == "ashvale":
 		var memorial := root.get_node_or_null("PatrolMemorial")
 		var needed := int(Game.guard_story.get("ilyra_arc_stage", 0)) in [1, 5]

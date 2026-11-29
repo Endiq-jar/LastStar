@@ -1948,7 +1948,62 @@ func _run() -> void:
 	if settlement_manager != null: settlement_manager.call("_update_stream")
 	_log("INFO" if orchard_ok else "FAIL", "Orchard echoes, choice, cutting, Rootward and save=%s" % str(orchard_ok))
 
-	# Four past decisions also leave inspectable, streamed physical outcomes.
+	# Ravenhold's drill tests actual streamed signal interactions, a wrong-order
+	# reset, progress across reloads, both choices and one-time reward.
+	var signal_story_before: Dictionary = Game.guard_story.duplicate(true)
+	var signal_quests_before: Dictionary = Game.settlement_quests.duplicate(true)
+	var signal_light_before: int = Game.starlight
+	Game.guard_story = {}
+	Game.settlement_quests = {}
+	var signal_ok := not Game.begin_raven_signal_story() and Game.ring_raven_signal(1) == -1 and not Game.finish_raven_signal_story("open")
+	Game.settlement_quests["ravenhold:main"] = "done"
+	signal_ok = Game.begin_raven_signal_story() and not Game.begin_raven_signal_story() and signal_ok
+	if settlement_manager != null:
+		var signal_sites: Array = settlement_manager.get("_sites")
+		var signal_site: Dictionary = signal_sites[8]
+		var signal_root: Node3D = settlement_manager.call("_build_site", signal_site)
+		settlement_manager.call("_sync_items_for_site", signal_site, signal_root)
+		var signal_actor := Node3D.new()
+		world.add_child(signal_actor)
+		for signal_number in [0, 1, 0, 2]:
+			var signal_marker := signal_root.get_node_or_null("RavenSignal%d" % signal_number) as Node3D
+			if signal_marker != null:
+				signal_actor.global_position = signal_marker.global_position
+				signal_ok = bool(signal_marker.call("try_interact", signal_actor)) and signal_ok
+				if signal_number == 1:
+					signal_ok = signal_ok and int(Game.guard_story.get("raven_signal_progress", -1)) == 1
+					Game.guard_story = {}
+					Game.load_collection()
+					signal_ok = signal_ok and int(Game.guard_story.get("raven_signal_progress", -1)) == 1
+				elif signal_number == 0 and int(Game.guard_story.get("raven_signal_progress", -1)) == 0:
+					signal_ok = signal_ok and int(Game.guard_story.get("raven_signal_stage", 0)) == 1
+			else: signal_ok = false
+		signal_ok = signal_ok and int(Game.guard_story.get("raven_signal_stage", 0)) == 2
+		settlement_manager.call("_sync_items_for_site", signal_site, signal_root)
+		signal_ok = signal_ok and not signal_root.has_node("RavenSignal0")
+		signal_root.free()
+		signal_actor.queue_free()
+	else: signal_ok = false
+	signal_ok = signal_ok and not Game.finish_raven_signal_story("invalid")
+	signal_ok = Game.finish_raven_signal_story("open") and signal_ok
+	signal_ok = signal_ok and Game.starlight == signal_light_before + 70 and not Game.finish_raven_signal_story("open")
+	Game.guard_story = {}
+	Game.load_collection()
+	signal_ok = signal_ok and str(Game.guard_story.get("raven_signal_choice", "")) == "open" and Game.starlight == signal_light_before + 70
+	Game.guard_story["keeper_defeated"] = true
+	var open_signal_ending: String = Game.story_ending()
+	Game.guard_story["raven_signal_stage"] = 2
+	Game.starlight = signal_light_before
+	signal_ok = Game.finish_raven_signal_story("rotating") and signal_ok
+	signal_ok = signal_ok and Game.starlight == signal_light_before + 70 and Game.story_ending() != open_signal_ending
+	Game.guard_story = signal_story_before
+	Game.settlement_quests = signal_quests_before
+	Game.starlight = signal_light_before
+	Game.save_collection()
+	Game.collection_changed.emit()
+	_log("INFO" if signal_ok else "FAIL", "Ravenhold signal drill, retry, choices, reward and save=%s" % str(signal_ok))
+
+	# Five past decisions also leave inspectable, streamed physical outcomes.
 	# Exercise both branches and old saves with no new state or extra rewards.
 	var outcomes_story_before: Dictionary = Game.guard_story.duplicate(true)
 	var outcomes_coins_before: int = Game.coins
@@ -2008,7 +2063,7 @@ func _run() -> void:
 	Game.guard_story = outcomes_story_before
 	Game.save_collection()
 	Game.collection_changed.emit()
-	_log("INFO" if outcomes_ok else "FAIL", "Eight persistent settlement story outcomes, interaction and old-save compatibility=%s" % str(outcomes_ok))
+	_log("INFO" if outcomes_ok else "FAIL", "Ten persistent settlement story outcomes, interaction and old-save compatibility=%s" % str(outcomes_ok))
 
 	# Earned tier resonance is offensive only, derived from the existing clear
 	# flags, capped to the current encounter and reset when leaving.

@@ -857,6 +857,8 @@ func _refresh_quest_box() -> void:
 		if not next_story.is_empty(): lines.append("Main journey\n" + str(next_story["brief"]))
 	var homecoming: String = Game.homecoming_objective()
 	if not homecoming.is_empty(): lines.append("Epilogue · The Promise Carried Home\n" + homecoming)
+	var raven_objective: String = Game.raven_signal_objective()
+	if not raven_objective.is_empty(): lines.append("Tamsin · The Warning We Share\n" + raven_objective)
 	var orchard_objective: String = Game.orchard_story_objective()
 	if not orchard_objective.is_empty(): lines.append("Orin · What the Roots Remember\n" + orchard_objective)
 	var caravan_objective: String = Game.caravan_story_objective()

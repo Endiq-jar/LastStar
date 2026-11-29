@@ -240,6 +240,10 @@ func story_ending() -> String:
 			conclusion += " Veya brings the Wander's message to the families first, leaving publication to them."
 	if bool(guard_story.get("bellwarden_done", false)):
 		conclusion += " Ravenhold remembers the defender who waited at the gate, and Tamsin promises that no rear guard will be left uncounted."
+	if int(guard_story.get("raven_signal_stage", 0)) == 3:
+		match str(guard_story.get("raven_signal_choice", "")):
+			"rotating": conclusion += " Ravenhold rotates its warning watch so every sentry learns to lead and to listen."
+			"open": conclusion += " Ravenhold holds open warning drills with travellers and families as well as sentries."
 	if int(guard_story.get("caravan_stage", 0)) == 4:
 		match str(guard_story.get("caravan_choice", "")):
 			"shelters": conclusion += " Zara's caravan network keeps shared shelters stocked along the pass, open to travellers whether or not they can pay."
@@ -1144,6 +1148,47 @@ func wander_story_objective() -> String:
 		2: return "Examine the lost Wander east of Evergloom's center."
 		3: return "Bring the lost Wander to Veya in Lunareth."
 		4: return "Completed · Echo Resonance learned."
+	return ""
+
+
+# Ravenhold's warning drill uses a saved sequence and is independent of Hollow
+# gates. A wrong signal resets only the drill; the player may retry indefinitely.
+func begin_raven_signal_story() -> bool:
+	if int(guard_story.get("raven_signal_stage", 0)) != 0 or not region_chart_unlocked("ravenhold"): return false
+	guard_story["raven_signal_stage"] = 1
+	guard_story["raven_signal_progress"] = 0
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func ring_raven_signal(index: int) -> int:
+	if int(guard_story.get("raven_signal_stage", 0)) != 1 or index < 0 or index > 2: return -1
+	var order := [1, 0, 2] # warn the road, open the gate, then alert shelter
+	var progress := clampi(int(guard_story.get("raven_signal_progress", 0)), 0, 2)
+	progress = progress + 1 if index == order[progress] else 0
+	guard_story["raven_signal_progress"] = progress
+	if progress == 3: guard_story["raven_signal_stage"] = 2
+	save_collection()
+	collection_changed.emit()
+	return progress
+
+
+func finish_raven_signal_story(choice: String) -> bool:
+	if int(guard_story.get("raven_signal_stage", 0)) != 2 or not ["rotating", "open"].has(choice): return false
+	guard_story["raven_signal_stage"] = 3
+	guard_story["raven_signal_choice"] = choice
+	starlight += 70
+	save_collection()
+	collection_changed.emit()
+	return true
+
+
+func raven_signal_objective() -> String:
+	match int(guard_story.get("raven_signal_stage", 0)):
+		1: return "Read and ring Ravenhold's Road, Gate and Shelter posts in the order described (%d / 3). A wrong signal resets the drill." % clampi(int(guard_story.get("raven_signal_progress", 0)), 0, 2)
+		2: return "Return to Tamsin and decide who will practise the warning."
+		3: return "Completed · 70 starlight received."
 	return ""
 
 

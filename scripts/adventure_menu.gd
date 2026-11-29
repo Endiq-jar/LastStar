@@ -354,6 +354,8 @@ func _quests() -> void:
 		_line("Main · A Memory in the Hollow: %s" % memory_status)
 	var ilyra_objective: String = Game.ilyra_arc_objective()
 	if not ilyra_objective.is_empty(): _line("Companion · The Names We Carry: " + ilyra_objective)
+	var raven_objective: String = Game.raven_signal_objective()
+	if not raven_objective.is_empty(): _line("Side · The Warning We Share: " + raven_objective)
 	var orchard_objective: String = Game.orchard_story_objective()
 	if not orchard_objective.is_empty(): _line("Side · What the Roots Remember: " + orchard_objective)
 	var caravan_objective: String = Game.caravan_story_objective()
@@ -853,6 +855,18 @@ func _settlement_dialogue() -> void:
 				_line("Tamsin: The bell belonged to the defender who stayed behind at the gate. I have added their account to our watch roll. From now on, a patrol reports the rear guard's return as well as the road ahead.")
 			else:
 				_line("Tamsin: The fortress account mentions a cracked bell behind the last wall. We never learned who kept it ringing after the refugees passed. There may be more to find deep inside that Hollow.")
+		if dialogue_site_id == "ravenhold":
+			match int(Game.guard_story.get("raven_signal_stage", 0)):
+				0:
+					if leader_status == "done":
+						_line("Tamsin: A warning is only useful if the people on the road have time to hear it. Our old drill called everyone to shelter before the gate was open. Will you help us practise a better order?")
+						_action("Help Tamsin · The Warning We Share", _begin_raven_signal)
+				1: _line("Tamsin: The Road, Gate and Shelter posts stand around the edge of Ravenhold. Each has a clue. Ring them in order; a wrong signal resets the drill, not the quest.")
+				2:
+					_line("Tamsin: You gave the road time, opened the gate and then warned the shelter. Should we rotate responsibility among our sentries, or invite families and travellers to practise with us?")
+					_action("Rotate the sentries' watch · 70 starlight", _finish_raven_signal.bind("rotating"))
+					_action("Hold open community drills · 70 starlight", _finish_raven_signal.bind("open"))
+				3: _line("Tamsin: Each sentry will lead and listen in turn." if str(Game.guard_story.get("raven_signal_choice", "")) == "rotating" else "Tamsin: Travellers and families can practise the warning with us. They know the roads as well as we do.")
 		if dialogue_site_id == "orchard":
 			match int(Game.guard_story.get("orchard_story_stage", 0)):
 				0:
@@ -1145,6 +1159,16 @@ func _finish_homecoming() -> void:
 		_tab = "Epilogue"
 	else:
 		_status = "Hear the witnesses, resolve the Keeper's memory and return to Ashvale first."
+	_refresh()
+
+
+func _begin_raven_signal() -> void:
+	_status = "The Warning We Share added to your journal." if Game.begin_raven_signal_story() else "Complete Tamsin's main quest first."
+	_refresh()
+
+
+func _finish_raven_signal(choice: String) -> void:
+	_status = "The warning plan is recorded; you receive 70 starlight." if Game.finish_raven_signal_story(choice) else "Complete the warning drill first."
 	_refresh()
 
 

@@ -381,3 +381,13 @@ quest stages and choices, so older completed saves receive the correct object
 without migration. They are narrative world consequences and do not grant
 additional items or currency. The models are simple low-poly props, not new
 cinematics or a replacement for the remaining bespoke side quests.
+
+## The Warning We Share
+
+After Tamsin's Ravenhold main quest, she offers a retryable three-post warning
+drill. The Road, Gate and Shelter posts each explain their part; ringing them in
+the wrong order resets the drill, while progress persists through travel and
+saves. The player chooses rotating sentry responsibility or open community
+drills, earns 70 starlight once, and can inspect the resulting roster. Tamsin
+and the ending remember the choice. This is a small authored puzzle using
+simple low-poly posts, not a replacement for the remaining bespoke side quests.

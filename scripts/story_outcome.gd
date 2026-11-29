@@ -17,6 +17,11 @@ const DEFINITIONS := {
 		"patrol": {"label": "Paired patrol roster", "message": "The pass roster assigns two guides to every patrol and records their return together.", "shape": "board"},
 		"evacuation": {"label": "Evacuation meeting point", "message": "A marked meeting point lists a guide for every family and a place to gather before leaving the pass.", "shape": "banner"},
 	},
+	"ravenhold": {
+		"stage_key": "raven_signal_stage", "stage": 3, "choice_key": "raven_signal_choice", "offset": Vector2(-48, -25),
+		"rotating": {"label": "Rotating warning roster", "message": "Every sentry takes a turn leading the warning and listening for a reply. The roster leaves room to trade shifts.", "shape": "board"},
+		"open": {"label": "Open drill notice", "message": "Families and travellers are invited to practise the road, gate and shelter signals with the sentries.", "shape": "board"},
+	},
 	"suncrest": {
 		"stage_key": "caravan_stage", "stage": 4, "choice_key": "caravan_choice", "offset": Vector2(40, -40),
 		"shelters": {"label": "Shelter supply chest", "message": "The caravan council keeps supplies here for free roadside shelters. The list is open to every traveller.", "shape": "box"},
