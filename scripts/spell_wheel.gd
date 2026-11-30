@@ -12,10 +12,13 @@ extends Control
 ## which a plain Button gives us.
 
 const UI := preload("res://scripts/ui_style.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 const ICON_DIR := "res://icons/actions/"
 const SLOT_SIZE := 84.0
 const BOOK_SIZE := 78.0
 const HOLD_TIME := 0.45
+
+static var _slot_styles: Dictionary = {}
 
 var wander: Wander  ## the player's spellbook
 var _root: Control
@@ -466,21 +469,20 @@ func _draw_sweep(canvas: Control, i: int) -> void:
 	var ratio: float = wander.cooldown_ratio(id)
 	if ratio >= 1.0:
 		return
-	# Draw the remaining cooldown as a dark radial wedge over the icon.
-	var c := canvas.size * 0.5
-	var r := minf(canvas.size.x, canvas.size.y) * 0.5 - 2.0
-	var steps := 26
-	var start := -PI * 0.5
-	var span := TAU * (1.0 - ratio)
-	var pts := PackedVector2Array()
-	pts.append(c)
-	for s in range(steps + 1):
-		var a := start + span * (float(s) / float(steps))
-		pts.append(c + Vector2(cos(a), sin(a)) * r)
-	canvas.draw_colored_polygon(pts, Color(0.02, 0.04, 0.09, 0.66))
+	# Submit radial wedge via batched RenderingServer.canvas_item_add_triangle_array.
+	var sectors: Array[Dictionary] = [{
+		"center": canvas.size * 0.5,
+		"radius": minf(canvas.size.x, canvas.size.y) * 0.5 - 2.0,
+		"ratio": 1.0 - ratio,
+		"color": Color(0.02, 0.04, 0.09, 0.66),
+	}]
+	BATCHER.draw_radial_sectors(canvas, sectors)
 
 
 func _slot_style(has_spell: bool, ready_now: bool = true) -> StyleBoxFlat:
+	var key := (2 if has_spell else 0) + (1 if ready_now else 0)
+	if _slot_styles.has(key):
+		return _slot_styles[key]
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.12, 0.10, 0.27, 0.86) if has_spell else Color(0.09, 0.08, 0.18, 0.55)
 	var border := Color(0.75, 0.9, 1.0, 0.75)
@@ -498,13 +500,11 @@ func _slot_style(has_spell: bool, ready_now: bool = true) -> StyleBoxFlat:
 	sb.corner_radius_top_right = rad
 	sb.corner_radius_bottom_left = rad
 	sb.corner_radius_bottom_right = rad
+	_slot_styles[key] = sb
 	return sb
 
 
 func _tex(name: String) -> Texture2D:
 	if name == "":
 		return null
-	var path := ICON_DIR + name + ".webp"
-	if ResourceLoader.exists(path):
-		return load(path) as Texture2D
-	return null
+	return BATCHER.shared_texture(ICON_DIR + name + ".webp")

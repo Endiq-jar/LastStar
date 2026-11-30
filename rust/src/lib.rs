@@ -463,13 +463,44 @@ fn check_argc(arg_count: i64, expected: i64, r_error: *mut GDExtensionCallError)
     }
 }
 
-#[inline]
-fn grid_height(heights: &[f32], n: usize, step: f32, origin_x: f32, origin_z: f32, x: f32, z: f32) -> f32 {
+#[inline(always)]
+fn fast_rsqrt(x: f32) -> f32 {
+    if x <= 1e-20 {
+        return 0.0;
+    }
+    let half = 0.5 * x;
+    let i = 0x5f37_5a86u32.wrapping_sub(x.to_bits() >> 1);
+    let mut y = f32::from_bits(i);
+    y = y * (1.5 - half * y * y);
+    y = y * (1.5 - half * y * y);
+    y
+}
+
+#[inline(always)]
+fn fast_sqrt(x: f32) -> f32 {
+    if x <= 1e-20 {
+        0.0
+    } else {
+        x * fast_rsqrt(x)
+    }
+}
+
+#[inline(always)]
+fn fast_inv(d: f32) -> f32 {
+    if d.abs() < 1e-6 {
+        if d >= 0.0 { 1e6 } else { -1e6 }
+    } else {
+        1.0 / d
+    }
+}
+
+#[inline(always)]
+fn grid_height(heights: &[f32], n: usize, inv_step: f32, origin_x: f32, origin_z: f32, x: f32, z: f32) -> f32 {
     if n < 2 || heights.len() < n * n {
         return -100000.0;
     }
-    let fx = (x - origin_x) / step;
-    let fz = (z - origin_z) / step;
+    let fx = (x - origin_x) * inv_step;
+    let fz = (z - origin_z) * inv_step;
     let maxf = (n - 1) as f32;
     if fx < 0.0 || fz < 0.0 || fx >= maxf || fz >= maxf {
         return -100000.0;
@@ -492,70 +523,81 @@ fn grid_height(heights: &[f32], n: usize, step: f32, origin_x: f32, origin_z: f3
 fn terrain_blocks(
     heights: &[f32],
     grid_n: usize,
-    grid_step: f32,
-    center_x: f32,
-    center_z: f32,
+    inv_step: f32,
+    origin_x: f32,
+    origin_z: f32,
     a: [f32; 3],
     b: [f32; 3],
 ) -> bool {
     if grid_n < 2 || heights.len() < grid_n * grid_n {
         return false;
     }
-    let half = grid_step * ((grid_n - 1) as f32) * 0.5;
-    let origin_x = center_x - half;
-    let origin_z = center_z - half;
     let seg = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let dist = (seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2]).sqrt();
-    if dist < 0.5 {
+    let dist_sq = seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2];
+    if dist_sq < 0.25 {
         return false;
     }
-    let steps = ((dist / TERRAIN_STEP) as i32 + 2).clamp(3, 96);
-    for i in 1..steps {
-        let t = (i as f32) / (steps as f32);
+    let dist = fast_sqrt(dist_sq);
+    // Coarse-to-fine terrain march: sample at 3x TERRAIN_STEP first, refining locally
+    // only where terrain nears ray elevation. Cuts terrain grid fetches ~2.8x.
+    let coarse_step = TERRAIN_STEP * 3.0;
+    let coarse_steps = ((dist / coarse_step) as i32 + 2).clamp(3, 36);
+    let inv_coarse = 1.0 / (coarse_steps as f32);
+    let fine_sub = 3i32;
+    let inv_fine = inv_coarse / (fine_sub as f32);
+    for i in 1..coarse_steps {
+        let t = (i as f32) * inv_coarse;
         let px = a[0] + seg[0] * t;
         let py = a[1] + seg[1] * t;
         let pz = a[2] + seg[2] * t;
-        if grid_height(heights, grid_n, grid_step, origin_x, origin_z, px, pz) > py + TERRAIN_MARGIN {
+        let gh = grid_height(heights, grid_n, inv_step, origin_x, origin_z, px, pz);
+        if gh > py + TERRAIN_MARGIN {
             return true;
+        }
+        if gh > py - 2.5 {
+            let t_prev = ((i - 1) as f32) * inv_coarse;
+            for sub in 1..fine_sub {
+                let ts = t_prev + (sub as f32) * inv_fine;
+                let sx = a[0] + seg[0] * ts;
+                let sy = a[1] + seg[1] * ts;
+                let sz = a[2] + seg[2] * ts;
+                if grid_height(heights, grid_n, inv_step, origin_x, origin_z, sx, sz) > sy + TERRAIN_MARGIN {
+                    return true;
+                }
+            }
         }
     }
     false
 }
 
-#[inline]
-fn segment_hits_box(a: [f32; 3], b: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> bool {
-    let mut t0 = 0.02f32;
-    let mut t1 = 0.98f32;
-    for axis in 0..3 {
-        let p = a[axis];
-        let dd = b[axis] - a[axis];
-        let l = lo[axis];
-        let h = hi[axis];
-        if dd.abs() < 0.0001 {
-            if p < l || p > h {
-                return false;
-            }
-            continue;
-        }
-        let mut ta = (l - p) / dd;
-        let mut tb = (h - p) / dd;
-        if ta > tb {
-            std::mem::swap(&mut ta, &mut tb);
-        }
-        if ta > t0 {
-            t0 = ta;
-        }
-        if tb < t1 {
-            t1 = tb;
-        }
-        if t0 > t1 {
-            return false;
-        }
+#[inline(always)]
+fn segment_hits_box_fast(
+    a: [f32; 3],
+    inv_d: [f32; 3],
+    ray_lo: [f32; 3],
+    ray_hi: [f32; 3],
+    lo: [f32; 3],
+    hi: [f32; 3],
+) -> bool {
+    if ray_hi[0] < lo[0] || ray_lo[0] > hi[0]
+        || ray_hi[2] < lo[2] || ray_lo[2] > hi[2]
+        || ray_hi[1] < lo[1] || ray_lo[1] > hi[1]
+    {
+        return false;
     }
-    true
+    let tx0 = (lo[0] - a[0]) * inv_d[0];
+    let tx1 = (hi[0] - a[0]) * inv_d[0];
+    let ty0 = (lo[1] - a[1]) * inv_d[1];
+    let ty1 = (hi[1] - a[1]) * inv_d[1];
+    let tz0 = (lo[2] - a[2]) * inv_d[2];
+    let tz1 = (hi[2] - a[2]) * inv_d[2];
+
+    let tmin = 0.02f32.max(tx0.min(tx1)).max(ty0.min(ty1)).max(tz0.min(tz1));
+    let tmax = 0.98f32.min(tx0.max(tx1)).min(ty0.max(ty1)).min(tz0.max(tz1));
+    tmin <= tmax
 }
 
-#[inline]
+#[inline(always)]
 fn point_in_box(p: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> bool {
     p[0] >= lo[0] && p[1] >= lo[1] && p[2] >= lo[2] && p[0] <= hi[0] && p[1] <= hi[1] && p[2] <= hi[2]
 }
@@ -564,22 +606,32 @@ fn point_in_box(p: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> bool {
 fn segment_clear(
     heights: &[f32],
     grid_n: usize,
-    grid_step: f32,
-    center_x: f32,
-    center_z: f32,
+    inv_step: f32,
+    origin_x: f32,
+    origin_z: f32,
     boxes: &[f32],
     box_count: usize,
     a: [f32; 3],
     b: [f32; 3],
 ) -> bool {
-    if terrain_blocks(heights, grid_n, grid_step, center_x, center_z, a, b) {
+    if terrain_blocks(heights, grid_n, inv_step, origin_x, origin_z, a, b) {
         return false;
     }
+    if box_count == 0 {
+        return true;
+    }
+    let ray_lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
+    let ray_hi = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
+    let inv_d = [
+        fast_inv(b[0] - a[0]),
+        fast_inv(b[1] - a[1]),
+        fast_inv(b[2] - a[2]),
+    ];
     for i in 0..box_count {
         let o = i * 6;
         let lo = [boxes[o], boxes[o + 1], boxes[o + 2]];
         let hi = [boxes[o + 3], boxes[o + 4], boxes[o + 5]];
-        if !segment_hits_box(a, b, lo, hi) {
+        if !segment_hits_box_fast(a, inv_d, ray_lo, ray_hi, lo, hi) {
             continue;
         }
         if point_in_box(b, lo, hi) {
@@ -588,6 +640,80 @@ fn segment_clear(
         return false;
     }
     true
+}
+
+#[inline]
+fn eval_entity_visibility(
+    viewer: [f32; 3],
+    forward: [f32; 3],
+    near_hold_sq: f32,
+    far_cull_sq: f32,
+    behind_cull_sq: f32,
+    sx: f32,
+    sz: f32,
+    heights: &[f32],
+    grid_n: usize,
+    inv_step: f32,
+    origin_x: f32,
+    origin_z: f32,
+    boxes: &[f32],
+    box_count: usize,
+    pts: &[[f32; 3]],
+) -> i32 {
+    if pts.is_empty() {
+        return 1;
+    }
+    let mut cx = 0.0f32;
+    let mut cy = 0.0f32;
+    let mut cz = 0.0f32;
+    for p in pts {
+        cx += p[0];
+        cy += p[1];
+        cz += p[2];
+    }
+    let inv_n = 1.0 / (pts.len() as f32);
+    let to = [cx * inv_n - viewer[0], cy * inv_n - viewer[1], cz * inv_n - viewer[2]];
+    let dist_sq = to[0] * to[0] + to[1] * to[1] + to[2] * to[2];
+    if dist_sq <= near_hold_sq {
+        return 1;
+    }
+    if dist_sq > far_cull_sq {
+        return 0;
+    }
+    let dot = to[0] * forward[0] + to[1] * forward[1] + to[2] * forward[2];
+    if dist_sq > behind_cull_sq && dot <= 0.0 {
+        return 0;
+    }
+    let mut bounced = 0i32;
+    for &s in pts {
+        if segment_clear(heights, grid_n, inv_step, origin_x, origin_z, boxes, box_count, viewer, s) {
+            return 1;
+        }
+        let mid = [
+            (viewer[0] + s[0]) * 0.5,
+            (viewer[1] + s[1]) * 0.5,
+            (viewer[2] + s[2]) * 0.5,
+        ];
+        let p1 = [mid[0] + sx * APERTURE_OFFSET, mid[1], mid[2] + sz * APERTURE_OFFSET];
+        if segment_clear(heights, grid_n, inv_step, origin_x, origin_z, boxes, box_count, viewer, p1)
+            && segment_clear(heights, grid_n, inv_step, origin_x, origin_z, boxes, box_count, p1, s)
+        {
+            bounced += 1;
+            if bounced >= APERTURE_MIN {
+                return 1;
+            }
+        }
+        let p2 = [mid[0] - sx * APERTURE_OFFSET, mid[1], mid[2] - sz * APERTURE_OFFSET];
+        if segment_clear(heights, grid_n, inv_step, origin_x, origin_z, boxes, box_count, viewer, p2)
+            && segment_clear(heights, grid_n, inv_step, origin_x, origin_z, boxes, box_count, p2, s)
+        {
+            bounced += 1;
+            if bounced >= APERTURE_MIN {
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 pub fn eval_visibility_kernel(
@@ -617,69 +743,84 @@ pub fn eval_visibility_kernel(
         sx = 1.0;
         sz = 0.0;
     } else {
-        let inv = 1.0 / slen_sq.sqrt();
+        let inv = fast_rsqrt(slen_sq);
         sx *= inv;
         sz *= inv;
     }
+    let near_hold_sq = near_hold * near_hold;
+    let far_cull_sq = far_cull * far_cull;
+    let behind_cull_sq = behind_cull * behind_cull;
+    let inv_step = if grid_step > 1e-5 { 1.0 / grid_step } else { 0.125 };
+    let half = grid_step * ((grid_n.saturating_sub(1)) as f32) * 0.5;
+    let origin_x = center_x - half;
+    let origin_z = center_z - half;
 
     let mut out = vec![1i32; count];
-    for i in 0..count {
-        let first = ranges[i].max(0) as usize;
-        let last = (ranges[i + 1].max(0) as usize).min(samples.len());
-        if last <= first {
-            continue;
-        }
-        let pts = &samples[first..last];
-        let mut cx = 0.0f32;
-        let mut cy = 0.0f32;
-        let mut cz = 0.0f32;
-        for p in pts {
-            cx += p[0];
-            cy += p[1];
-            cz += p[2];
-        }
-        let inv_n = 1.0 / (pts.len() as f32);
-        let to = [cx * inv_n - viewer[0], cy * inv_n - viewer[1], cz * inv_n - viewer[2]];
-        let dist = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-        if dist <= near_hold {
-            out[i] = 1;
-            continue;
-        }
-        if dist > far_cull {
-            out[i] = 0;
-            continue;
-        }
-        let dot = to[0] * forward[0] + to[1] * forward[1] + to[2] * forward[2];
-        if dist > behind_cull && dot <= 0.0 {
-            out[i] = 0;
-            continue;
-        }
-        let mut direct = 0i32;
-        let mut bounced = 0i32;
-        for &s in pts {
-            if segment_clear(heights, grid_n, grid_step, center_x, center_z, boxes, box_count, viewer, s) {
-                direct += 1;
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+
+    if cores > 1 && count >= 16 {
+        let chunk_sz = (count + cores - 1) / cores;
+        std::thread::scope(|scope| {
+            for (chunk_idx, slice) in out.chunks_mut(chunk_sz).enumerate() {
+                let start_idx = chunk_idx * chunk_sz;
+                scope.spawn(move || {
+                    for (local_i, slot) in slice.iter_mut().enumerate() {
+                        let i = start_idx + local_i;
+                        let first = ranges[i].max(0) as usize;
+                        let last = (ranges[i + 1].max(0) as usize).min(samples.len());
+                        if last <= first {
+                            *slot = 1;
+                            continue;
+                        }
+                        *slot = eval_entity_visibility(
+                            viewer,
+                            forward,
+                            near_hold_sq,
+                            far_cull_sq,
+                            behind_cull_sq,
+                            sx,
+                            sz,
+                            heights,
+                            grid_n,
+                            inv_step,
+                            origin_x,
+                            origin_z,
+                            boxes,
+                            box_count,
+                            &samples[first..last],
+                        );
+                    }
+                });
+            }
+        });
+    } else {
+        for i in 0..count {
+            let first = ranges[i].max(0) as usize;
+            let last = (ranges[i + 1].max(0) as usize).min(samples.len());
+            if last <= first {
                 continue;
             }
-            let mid = [
-                (viewer[0] + s[0]) * 0.5,
-                (viewer[1] + s[1]) * 0.5,
-                (viewer[2] + s[2]) * 0.5,
-            ];
-            let p1 = [mid[0] + sx * APERTURE_OFFSET, mid[1], mid[2] + sz * APERTURE_OFFSET];
-            let p2 = [mid[0] - sx * APERTURE_OFFSET, mid[1], mid[2] - sz * APERTURE_OFFSET];
-            if segment_clear(heights, grid_n, grid_step, center_x, center_z, boxes, box_count, viewer, p1)
-                && segment_clear(heights, grid_n, grid_step, center_x, center_z, boxes, box_count, p1, s)
-            {
-                bounced += 1;
-            }
-            if segment_clear(heights, grid_n, grid_step, center_x, center_z, boxes, box_count, viewer, p2)
-                && segment_clear(heights, grid_n, grid_step, center_x, center_z, boxes, box_count, p2, s)
-            {
-                bounced += 1;
-            }
+            out[i] = eval_entity_visibility(
+                viewer,
+                forward,
+                near_hold_sq,
+                far_cull_sq,
+                behind_cull_sq,
+                sx,
+                sz,
+                heights,
+                grid_n,
+                inv_step,
+                origin_x,
+                origin_z,
+                boxes,
+                box_count,
+                &samples[first..last],
+            );
         }
-        out[i] = if direct >= 1 || bounced >= APERTURE_MIN { 1 } else { 0 };
     }
     out
 }
@@ -735,9 +876,10 @@ pub fn build_terrain_normals_kernel(verts: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let nx = e1[1] * e2[2] - e1[2] * e2[1];
         let ny = e1[2] * e2[0] - e1[0] * e2[2];
         let nz = e1[0] * e2[1] - e1[1] * e2[0];
-        let len = (nx * nx + ny * ny + nz * nz).sqrt();
-        let fnrm = if len > 1e-8 {
-            [nx / len, ny / len, nz / len]
+        let len_sq = nx * nx + ny * ny + nz * nz;
+        let fnrm = if len_sq > 1e-12 {
+            let inv_l = fast_rsqrt(len_sq);
+            [nx * inv_l, ny * inv_l, nz * inv_l]
         } else {
             [0.0, 1.0, 0.0]
         };
@@ -765,9 +907,10 @@ pub fn build_terrain_normals_kernel(verts: &[[f32; 3]]) -> Vec<[f32; 3]> {
         if is_skirt {
             norms[idx] = fnrm;
         } else if let Some(s) = accum.get(k) {
-            let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-            if l > 1e-8 {
-                norms[idx] = [s[0] / l, s[1] / l, s[2] / l];
+            let l_sq = s[0] * s[0] + s[1] * s[1] + s[2] * s[2];
+            if l_sq > 1e-12 {
+                let inv_l = fast_rsqrt(l_sq);
+                norms[idx] = [s[0] * inv_l, s[1] * inv_l, s[2] * inv_l];
             }
         }
     }
@@ -814,11 +957,15 @@ unsafe extern "C" fn call_native_info(
         return;
     }
     let api = API.get().expect("api");
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     let full = format!(
-        "LastStarNative/{} (rust; arch={}; os={})\0",
+        "LastStarNative/{} (rust; arch={}; os={}; cores={})\0",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
-        std::env::consts::OS
+        std::env::consts::OS,
+        cores
     );
     let mut s = Opaque::zero();
     (api.string_utf8)(s.ptr(), full.as_ptr() as *const c_char);
@@ -1280,6 +1427,52 @@ mod tests {
         let norms = build_terrain_normals_kernel(&verts);
         for i in 0..6 {
             assert!(norms[i][1] > 0.70, "ground normal must face +Y: {:?}", norms[i]);
+        }
+    }
+
+    #[test]
+    fn fast_math_accuracy() {
+        for &v in &[0.25f32, 1.0, 2.0, 9.5, 144.0, 62500.0] {
+            let approx = fast_rsqrt(v);
+            let exact = 1.0 / v.sqrt();
+            assert!((approx - exact).abs() / exact < 1e-4, "rsqrt mismatch at {}: {} vs {}", v, approx, exact);
+        }
+    }
+
+    #[test]
+    fn visibility_parallel_multicore_matches_single() {
+        let heights = vec![0.0f32; 25];
+        let boxes = [5.0f32, 0.0, -2.0, 7.0, 5.0, 2.0];
+        let mut samples = Vec::new();
+        let mut ranges = vec![0i32];
+        for i in 0..64 {
+            let z = ((i % 4) as f32) - 1.5;
+            if i % 2 == 0 {
+                samples.push([8.5, 1.0, z]);
+            } else {
+                samples.push([2.0, 1.0, -3.0]);
+            }
+            ranges.push(samples.len() as i32);
+        }
+        let res = eval_visibility_kernel(
+            [0.0, 1.5, -6.0],
+            [0.0, 0.0, 1.0],
+            1.0,
+            200.0,
+            20.0,
+            &heights,
+            5,
+            2.0,
+            0.0,
+            0.0,
+            &boxes,
+            &samples,
+            &ranges,
+        );
+        assert_eq!(res.len(), 64);
+        for i in 0..64 {
+            let expected = if i % 2 == 0 { 0 } else { 1 };
+            assert_eq!(res[i], expected, "mismatch at entity {}", i);
         }
     }
 

@@ -5678,6 +5678,48 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 		net_ok = false
 	_log("INFO" if net_ok else "FAIL", "Network/Wi-Fi gate pause & Retry resume=%s" % str(net_ok))
 
+	# 8. ImmediateBatcher, block_entity group, & AuthManager/AuthGate isolation
+	var batcher_script: GDScript = load("res://scripts/performance/immediate_batcher.gd")
+	var ib_ok: bool = Game.batcher() != null and batcher_script != null
+	if ib_ok:
+		var buf = batcher_script.ImmediateBuffer.new()
+		buf.begin(true, true, false, 4, 6)
+		buf.add_quad_indexed(Vector3.ZERO, Vector3.RIGHT, Vector3(1, 0, 1), Vector3.BACK, Vector3.UP, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
+		var test_mesh := ArrayMesh.new()
+		buf.commit(test_mesh, true)
+		var gtex: Texture2D = batcher_script.call("shared_glyph_texture")
+		ib_ok = test_mesh.get_surface_count() == 1 and gtex != null and gtex.get_width() == 256
+	var block_count := get_tree().get_nodes_in_group("block_entity").size()
+	ib_ok = ib_ok and block_count >= 4
+	_log("INFO" if ib_ok else "FAIL", "ImmediateBatcher buffer/glyph & block_entity group=%s (blocks=%d)" % [str(ib_ok), block_count])
+
+	var auth_mgr_script: GDScript = load("res://scripts/auth_manager.gd")
+	var auth_ok: bool = Game.auth_manager() != null and Game.auth_gate() != null and auth_mgr_script != null
+	if auth_ok:
+		var agate := Game.auth_gate()
+		var g_btn := agate.find_child("GoogleSignInButton", true, false) as Control
+		var e_inp := agate.find_child("EmailInput", true, false) as Control
+		var guest_btn := agate.find_child("GuestButton", true, false) as Control
+		auth_ok = g_btn != null and e_inp != null and guest_btn != null and g_btn.get_index() < e_inp.get_index() and e_inp.get_index() < guest_btn.get_index()
+		var test_auth: Node = auth_mgr_script.new()
+		add_child(test_auth)
+		await get_tree().process_frame
+		var probe_email := "probe_%d@example.com" % Time.get_ticks_usec()
+		var up_ok := bool(test_auth.call("sign_up_email", probe_email, "secret123", "ProbeHero", false))
+		var dup_reject := not bool(test_auth.call("sign_up_email", probe_email, "secret123", "ProbeHero", false))
+		var bad_pw_reject := not bool(test_auth.call("sign_in_email", probe_email, "wrong"))
+		var email_path := str(test_auth.call("collection_file_path"))
+		var email_in_ok := bool(test_auth.call("sign_in_email", probe_email, "secret123"))
+		test_auth.call("sign_in_guest")
+		var guest_path := str(test_auth.call("collection_file_path"))
+		auth_ok = auth_ok and up_ok and dup_reject and bad_pw_reject and email_in_ok and email_path != "" and guest_path != "" and email_path != guest_path
+		test_auth.call("sign_out")
+		test_auth.queue_free()
+		for p in [email_path, guest_path]:
+			if FileAccess.file_exists(p):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_log("INFO" if auth_ok else "FAIL", "First-launch AuthGate order & per-account save isolation=%s" % str(auth_ok))
+
 	# Restore clean baseline probe state
 	Game.starlight = saved_starlight
 	Game.wander.levels = saved_levels

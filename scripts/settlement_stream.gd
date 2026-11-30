@@ -408,6 +408,7 @@ func _add_village_ground(root: Node3D, center: Vector2) -> void:
 	ground.mesh = _ground_mesh
 	ground.material_override = _ground_material
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ground.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	ground.position = Vector3(center.x, float(_world.call("_height", center.x, center.y)) + 0.025, center.y)
 	root.add_child(ground)
 
@@ -445,6 +446,7 @@ func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> 
 		var pt: Vector2 = center + corners[i]
 		var holder := Node3D.new()
 		holder.name = "PlazaLantern_%d" % i
+		holder.add_to_group("block_entity")
 		holder.position = Vector3(pt.x, float(_world.call("_height", pt.x, pt.y)), pt.y)
 		var lbody := StaticBody3D.new()
 		lbody.collision_layer = 1
@@ -459,6 +461,7 @@ func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> 
 		post.position.y = 1.3
 		post.material_override = post_mat
 		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		post.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		post.visibility_range_end = 55.0
 		holder.add_child(post)
 		var globe := MeshInstance3D.new()
@@ -466,6 +469,7 @@ func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> 
 		globe.position.y = 2.68
 		globe.material_override = lamp_mat
 		globe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		globe.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		globe.visibility_range_end = 55.0
 		holder.add_child(globe)
 		root.add_child(holder)
@@ -490,6 +494,7 @@ func _set_mesh_range(root: Node, start: float, end: float) -> void:
 		var visual := root as GeometryInstance3D
 		visual.visibility_range_begin = start
 		visual.visibility_range_end = end
+		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	for child in root.get_children(): _set_mesh_range(child, start, end)
 
 
@@ -497,6 +502,7 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	var house := HOUSE.new()
 	house.set_meta("interior_variant", site_index * 3 + house_slot)
 	house.name = "VillageHouse"
+	house.add_to_group("block_entity")
 	# The door fills the opening and swings around its left-hand hinge.
 	_part(house, DOOR_WALL, Vector3(-1, 0, -2), PI)
 	_part(house, WINDOW_WALL, Vector3(1, 0, -2), PI)
@@ -539,6 +545,7 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	var floor_mat := StandardMaterial3D.new()
 	floor_mat.albedo_color = Color.from_hsv(0.055 + float(site_index) * 0.003, 0.48 + float(house_slot) * 0.05, 0.36 + float(site_index) * 0.008)
 	floor_mesh.material_override = floor_mat
+	floor_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	house.add_child(floor_mesh)
 	var trim := MeshInstance3D.new()
 	trim.name = "RegionalFacadeTrim"
@@ -548,6 +555,7 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	trim_mat.albedo_color = Color.from_hsv(float(site_index % 14) / 14.0, 0.48, 0.62)
 	trim.material_override = trim_mat
 	trim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trim.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	trim.visibility_range_end = 65.0
 	house.add_child(trim)
 	# A few combinations keep the footprint clear. The original bedroom is the

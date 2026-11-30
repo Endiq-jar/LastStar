@@ -82,14 +82,16 @@ func setup(terrain: Node, player: Node3D, seed_value: int = 1) -> void:
 	_rng.seed = seed_value
 	_mesh = _resolve_mesh()
 	_lod_mesh = Nature.lod_mesh_of(model_kind) if _mesh != null else null
-	print("VEG_LAYER %s model=%s mesh=%s" % [name, model_kind, _mesh.resource_name if _mesh else "null"])
+	if OS.is_debug_build():
+		print("VEG_LAYER %s model=%s mesh=%s" % [name, model_kind, _mesh.resource_name if _mesh else "null"])
 	_noise.seed = seed_value
 	# Low frequency: patches roughly 40 m across, which is the scale at which a
 	# real meadow varies as the ground changes.
 	_noise.frequency = 0.022
 	_noise.fractal_octaves = 2
 	if _mesh == null:
-		push_warning("VegetationLayer '%s': no mesh for model '%s' - layer disabled" % [name, model_kind])
+		if OS.is_debug_build():
+			push_warning("VegetationLayer '%s': no mesh for model '%s' - layer disabled" % [name, model_kind])
 		return
 	_refresh_center()
 
@@ -99,10 +101,12 @@ func setup(terrain: Node, player: Node3D, seed_value: int = 1) -> void:
 ## of drawing something else in its place.
 func _resolve_mesh() -> Mesh:
 	if model_kind == "":
-		push_warning("VegetationLayer '%s': model_kind is empty" % name)
+		if OS.is_debug_build():
+			push_warning("VegetationLayer '%s': model_kind is empty" % name)
 		return null
 	if not Nature.has(model_kind):
-		push_warning("VegetationLayer '%s': unknown nature model '%s'" % [name, model_kind])
+		if OS.is_debug_build():
+			push_warning("VegetationLayer '%s': unknown nature model '%s'" % [name, model_kind])
 		return null
 	return Nature.mesh_of(model_kind)
 
@@ -203,8 +207,9 @@ func _build_chunk(key: Vector2i) -> bool:
 		# Keep a small radius clear around the character. Done per instance at
 		# build time rather than in the shader, so nothing is submitted at all.
 		if _player != null:
-			var d := Vector2(x - _player.global_position.x, z - _player.global_position.z).length()
-			if d < player_clear:
+			var dx := x - _player.global_position.x
+			var dz := z - _player.global_position.z
+			if dx * dx + dz * dz < player_clear * player_clear:
 				continue
 
 		var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
@@ -246,6 +251,7 @@ func _build_chunk(key: Vector2i) -> bool:
 		mmi.material_override = material
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts_shadow \
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mmi.set_meta("count", transforms.size())
 	if need_solid:
 		var body := StaticBody3D.new()

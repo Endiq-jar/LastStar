@@ -1,6 +1,7 @@
 extends Node3D
 ## Streamed fantasy-region crystal landmarks: one MultiMesh + one StaticBody3D
 ## per chunk, pooled across chunk transitions, with LOD mesh swapping.
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 const CHUNK := 48.0
 const RADIUS := 3
 var terrain: Node
@@ -27,11 +28,9 @@ func setup(ground: Node, actor: Node3D) -> void:
 	_lod_mesh.bottom_radius = 0.7
 	_lod_mesh.height = 3.0
 	_lod_mesh.radial_segments = 3
-	_material = StandardMaterial3D.new()
-	_material.albedo_color = Color(0.48, 0.34, 0.74)
+	_material = BATCHER.shared_standard_material("biome_crystal", Color(0.48, 0.34, 0.74), 0.45)
 	_material.emission_enabled = true
 	_material.emission = Color(0.12, 0.07, 0.21)
-	_material.roughness = 0.45
 
 
 func _process(_delta: float) -> void:
@@ -50,6 +49,7 @@ func _process(_delta: float) -> void:
 					for child in old_node.get_children():
 						old_node.remove_child(child)
 						child.queue_free()
+					old_node.remove_from_group("block_entity")
 					if old_node.get_parent() == self:
 						remove_child(old_node)
 					if _pool.size() < 12:
@@ -107,6 +107,7 @@ func _build(key: Vector2i) -> void:
 		mesh.set_instance_transform(i, transforms[i])
 	node.material_override = _material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.visibility_range_end = 160.0
 	var body := StaticBody3D.new()
 	body.name = "CrystalChunkBody"
@@ -122,5 +123,6 @@ func _build(key: Vector2i) -> void:
 		col.position = transforms[i].origin
 		body.add_child(col)
 	node.add_child(body)
+	node.add_to_group("block_entity")
 	add_child(node)
 	_chunks[key] = node

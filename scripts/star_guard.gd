@@ -3,42 +3,33 @@ extends Node3D
 ## a small defensive healing pulse during combat; the story choice strengthens it.
 var _home := Vector3.ZERO
 var _support_cooldown := 8.0
+var _scan_clock := 0.0
 var _label: Label3D
 var _player_ref: Node3D
 var _terrain_ref: Node
 const RESIDENT := preload("res://scripts/settler.gd")
-static var _lod_meshes: Array[ArrayMesh] = []
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 
 
 func _ready() -> void:
 	add_to_group("story_npc")
 	_home = global_position
 	Game.collection_changed.connect(_sync_following)
-	var coat := StandardMaterial3D.new()
-	coat.albedo_color = Color(0.19, 0.29, 0.45)
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.76, 0.59, 0.49)
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color(0.80, 0.62, 0.28)
-	# Share one prebuilt silhouette per distance band between Ilyra instances.
-	# Follow, dialogue and support logic stay on this node, independent of LOD.
-	if _lod_meshes.is_empty():
-		for level in range(4): _lod_meshes.append(RESIDENT._make_lod(level))
+	var coat := BATCHER.shared_standard_material("guard_coat", Color(0.19, 0.29, 0.45), 0.82)
+	var skin := BATCHER.shared_standard_material("resident_skin", Color(0.76, 0.59, 0.49), 0.72)
+	var gold := BATCHER.shared_standard_material("guard_gold", Color(0.80, 0.62, 0.28), 0.35, 0.5)
 	for level in range(4):
 		var visual := MeshInstance3D.new()
 		visual.name = "GuardLOD%d" % level
-		visual.mesh = _lod_meshes[level]
+		visual.mesh = RESIDENT.shared_lod(level)
 		visual.set_surface_override_material(0, coat)
 		visual.set_surface_override_material(1, skin)
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		visual.visibility_range_begin = RESIDENT.LOD_START[level]
 		visual.visibility_range_end = RESIDENT.LOD_END[level]
 		add_child(visual)
-	var badge := SphereMesh.new()
-	badge.radius = 0.065
-	badge.height = 0.13
-	badge.radial_segments = 8
-	badge.rings = 4
+	var badge := BATCHER.shared_sphere("guard_badge", 0.065, 0.13, 8, 4)
 	var badge_visual := _piece(badge, gold, Vector3(0, 1.27, -0.24))
 	badge_visual.visibility_range_end = 25.0
 
@@ -50,6 +41,8 @@ func _ready() -> void:
 	label.font_size = 48
 	label.pixel_size = 0.005
 	label.outline_size = 8
+	label.visibility_range_end = 22.0
+	label.visibility_range_end_margin = 3.0
 	add_child(label)
 	_sync_following()
 
@@ -76,23 +69,28 @@ func _process(delta: float) -> void:
 		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
 		desired.y = _player_ref.global_position.y
-	var distance := global_position.distance_to(desired)
-	if distance > 20.0:
+	var dsq := global_position.distance_squared_to(desired)
+	if dsq > 400.0:
 		global_position = desired
-	elif distance > 2.0:
+	elif dsq > 4.0:
 		global_position = global_position.move_toward(desired, 4.5 * delta)
 	_support_cooldown = maxf(0.0, _support_cooldown - delta)
-	if _support_cooldown <= 0.0 and Game.current_hp() < Game.max_hp() * 0.8:
-		for enemy in get_tree().get_nodes_in_group("enemy"):
-			if enemy is Node3D and is_instance_valid(enemy) and enemy.global_position.distance_to(_player_ref.global_position) < 16.0:
-				_support_cooldown = 18.0
-				var bond := Game.companion_bond("ilyra")
-				var amount := 145.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (125.0 if bond >= 3 else (105.0 if bond >= 2 else 75.0))
-				Game.heal(amount)
-				if bond >= 4:
-					Game.grant_shield(45.0, 8.0)
-				Game.toast.emit("Ilyra's Gift: +%d health" % int(amount))
-				break
+	if _support_cooldown > 0.0 or Game.current_hp() >= Game.max_hp() * 0.8:
+		return
+	_scan_clock -= delta
+	if _scan_clock > 0.0:
+		return
+	_scan_clock = 0.25
+	for enemy in get_tree().get_nodes_in_group("enemy"):
+		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy as Node3D).global_position.distance_squared_to(_player_ref.global_position) < 256.0:
+			_support_cooldown = 18.0
+			var bond := Game.companion_bond("ilyra")
+			var amount := 145.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (125.0 if bond >= 3 else (105.0 if bond >= 2 else 75.0))
+			Game.heal(amount)
+			if bond >= 4:
+				Game.grant_shield(45.0, 8.0)
+			Game.toast.emit("Ilyra's Gift: +%d health" % int(amount))
+			break
 
 
 func _piece(mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:
@@ -101,5 +99,6 @@ func _piece(mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:
 	part.material_override = material
 	part.position = at
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(part)
 	return part

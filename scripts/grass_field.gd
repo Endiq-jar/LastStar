@@ -1,6 +1,7 @@
 extends Node3D
 
 const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 ## A carpet of grass over the entire valley.
 ##
 ## Grass "everywhere" cannot mean one MultiMesh with a million instances: the
@@ -140,12 +141,12 @@ func _build_resources() -> void:
 	# the boot step. A texture's storage format is also the importer's business,
 	# not this diagnostic's: what matters is whether the card cuts out.
 	if sheet is Texture2D:
-		print("GRASS_SHEET %dx%d alpha(top/mid/bottom)=%s" % [
-			(sheet as Texture2D).get_width(), (sheet as Texture2D).get_height(),
-			_alpha_from_source()])
-	if sheet is Texture2D:
+		if OS.is_debug_build():
+			print("GRASS_SHEET %dx%d alpha(top/mid/bottom)=%s" % [
+				(sheet as Texture2D).get_width(), (sheet as Texture2D).get_height(),
+				_alpha_from_source()])
 		_material.set_shader_parameter("blade_tex", sheet)
-	else:
+	elif OS.is_debug_build():
 		push_warning("LastStar: assets/grass/tuft.webp missing - it is hand-painted and committed; "
 			+ "restore it from git, the generator does not draw it")
 	_material.set_shader_parameter("card_height", CARD_HEIGHT)
@@ -154,27 +155,14 @@ func _build_resources() -> void:
 ## A single camera-facing card with its origin at the root. The vertical
 ## texture coordinate follows the image: V=0 at the tips and V=1 at the base.
 func _build_tuft_mesh() -> ArrayMesh:
-	# One upright card: the shader turns it towards the camera around the Y
-	# axis. This avoids visible crossed planes and halves the triangle count.
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var buf := BATCHER.ImmediateBuffer.new()
+	buf.begin(true, true, false, 4, 6)
 	var half := CARD_WIDTH * 0.5
-	_add_quad(st, Vector3(-half, 0.0, 0.0), Vector3(half, 0.0, 0.0), Vector3.FORWARD)
-	st.index()
-	return st.commit()
-
-
-func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, normal: Vector3) -> void:
+	var a := Vector3(-half, 0.0, 0.0)
+	var b := Vector3(half, 0.0, 0.0)
 	var up := Vector3(0.0, CARD_HEIGHT, 0.0)
-	var verts := PackedVector3Array([a, b, b + up, a, b + up, a + up])
-	# Images have their top row at V=0. The painted tuft's roots are at the
-	# bottom of the image, so ground vertices must sample V=1, not V=0.
-	var uvs := PackedVector2Array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0),
-		Vector2(0, 1), Vector2(1, 0), Vector2(0, 0)])
-	for i in range(6):
-		st.set_uv(uvs[i])
-		st.set_normal(normal)
-		st.add_vertex(verts[i])
+	buf.add_quad_indexed(a, b, b + up, a + up, Vector3.FORWARD, Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0))
+	return buf.commit()
 
 
 func _process(delta: float) -> void:
@@ -440,6 +428,7 @@ func _build_chunk(key: Vector2i) -> void:
 		_push_view_params()
 		mmi.material_override = _material
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mmi.visibility_range_end = 150.0
 	add_child(mmi)
 	_chunks[key] = mmi

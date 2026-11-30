@@ -44,21 +44,23 @@ func _ready() -> void:
 	core_mat.roughness = 0.1
 	core_mat.metallic = 0.6
 	core.material_override = core_mat
+	core.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_mesh.add_child(core)
 
 	# Four orbiting shards make the sigil read from far away.
+	var shard_box := BoxMesh.new()
+	shard_box.size = Vector3(0.09, 0.34, 0.09)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(1, 1, 1, 1)
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.emission_enabled = true
+	sm.emission = _color
+	sm.emission_energy_multiplier = 3.0
 	for i in range(4):
 		var shard := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.09, 0.34, 0.09)
-		shard.mesh = box
-		var sm := StandardMaterial3D.new()
-		sm.albedo_color = Color(1, 1, 1, 1)
-		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sm.emission_enabled = true
-		sm.emission = _color
-		sm.emission_energy_multiplier = 3.0
+		shard.mesh = shard_box
 		shard.material_override = sm
+		shard.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		var a := TAU * float(i) / 4.0
 		shard.position = Vector3(cos(a) * 0.85, 0.0, sin(a) * 0.85)
 		_mesh.add_child(shard)
@@ -79,6 +81,7 @@ func _ready() -> void:
 	hm.emission_energy_multiplier = 2.0
 	hm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	halo.material_override = hm
+	halo.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	halo.rotation_degrees = Vector3(24, 0, 0)
 	_mesh.add_child(halo)
 	_halo = halo

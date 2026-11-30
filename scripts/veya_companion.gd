@@ -2,6 +2,7 @@ extends "res://scripts/settler.gd"
 ## Veya travels with her existing Lunareth identity after her personal quest.
 ## Her Gift slows one nearby scout; with Neri present it also interrupts it.
 var _support_cooldown := 12.0
+var _scan_clock := 0.0
 var _player_ref: CharacterBody3D
 var _terrain_ref: Node
 
@@ -35,14 +36,17 @@ func _process(delta: float) -> void:
 		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
 		desired.y = _player_ref.global_position.y
-	var distance := global_position.distance_to(desired)
-	if distance > 20.0: global_position = desired
-	elif distance > 2.0: global_position = global_position.move_toward(desired, 4.5 * delta)
+	var dsq := global_position.distance_squared_to(desired)
+	if dsq > 400.0: global_position = desired
+	elif dsq > 4.0: global_position = global_position.move_toward(desired, 4.5 * delta)
 	_support_cooldown = maxf(0.0, _support_cooldown - delta)
 	if _support_cooldown > 0.0: return
+	_scan_clock -= delta
+	if _scan_clock > 0.0: return
+	_scan_clock = 0.25
 	for foe in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(foe) or foe.is_queued_for_deletion() or not foe is Node3D or not foe.has_method("apply_slow"): continue
-		if foe.global_position.distance_to(_player_ref.global_position) >= 12.0: continue
+		if (foe as Node3D).global_position.distance_squared_to(_player_ref.global_position) >= 144.0: continue
 		var ray := PhysicsRayQueryParameters3D.create(_player_ref.global_position + Vector3(0, 1, 0), foe.global_position + Vector3(0, 0.8, 0), 1)
 		ray.exclude = [_player_ref.get_rid()]
 		if not _player_ref.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): continue

@@ -45,6 +45,7 @@ func setup(world: Node3D, actor: CharacterBody3D, center: Vector2, which: String
 	entrance = Vector3(p.x, float(world.call("_height", p.x, p.y)), p.y)
 	position = entrance
 	var door := DOOR.instantiate() as Node3D
+	door.add_to_group("block_entity")
 	add_child(door)
 	var door_body := StaticBody3D.new()
 	door_body.name = "EntranceJambs"
@@ -74,6 +75,8 @@ func setup(world: Node3D, actor: CharacterBody3D, center: Vector2, which: String
 	label.font_size = 48
 	label.pixel_size = 0.006
 	label.outline_size = 8
+	label.visibility_range_end = 22.0
+	label.visibility_range_end_margin = 3.0
 	add_child(label)
 	Game.respawned.connect(_on_respawn)
 
@@ -333,9 +336,13 @@ static func _hollow_stone_material() -> ShaderMaterial:
 static func _apply_hollow_stone(root: Node3D) -> Node3D:
 	var mat := _hollow_stone_material()
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).material_override = mat
+		var m := mi as MeshInstance3D
+		m.material_override = mat
+		m.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	if root is MeshInstance3D:
-		(root as MeshInstance3D).material_override = mat
+		var rm := root as MeshInstance3D
+		rm.material_override = mat
+		rm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	return root
 
 

@@ -6,10 +6,12 @@ extends Node3D
 const RESIDENT := preload("res://scripts/settler.gd")
 const CATALOG := preload("res://scripts/companion_catalog.gd")
 const FX := preload("res://scripts/fx.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 
 @export var companion_id: String = "ember"
 
 var _support_cooldown := 8.0
+var _scan_clock := 0.0
 var _label: Label3D
 var _slot := 0
 var _player_ref: Node3D
@@ -20,36 +22,30 @@ func _ready() -> void:
 	add_to_group("story_npc")
 	Game.collection_changed.connect(_sync_following)
 	var meta: Dictionary = CATALOG.info(companion_id)
-	var coat := StandardMaterial3D.new()
-	coat.albedo_color = meta.get("coat", Color(0.3, 0.3, 0.45))
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = meta.get("skin", Color(0.76, 0.6, 0.5))
-	var accent := StandardMaterial3D.new()
-	accent.albedo_color = meta.get("accent", Color(0.95, 0.8, 0.4))
-	accent.emission_enabled = true
-	accent.emission = accent.albedo_color * 0.45
+	var coat := BATCHER.shared_standard_material("comp_coat_" + companion_id, meta.get("coat", Color(0.3, 0.3, 0.45)), 0.82)
+	var skin := BATCHER.shared_standard_material("comp_skin_" + companion_id, meta.get("skin", Color(0.76, 0.6, 0.5)), 0.72)
+	var accent_col: Color = meta.get("accent", Color(0.95, 0.8, 0.4))
+	var accent := BATCHER.shared_unshaded_material("comp_accent_" + companion_id, accent_col, 0.55)
 
 	for level in range(4):
 		var visual := MeshInstance3D.new()
 		visual.name = "CompanionLOD%d" % level
-		visual.mesh = RESIDENT._make_lod(level)
+		visual.mesh = RESIDENT.shared_lod(level)
 		visual.set_surface_override_material(0, coat)
 		visual.set_surface_override_material(1, skin)
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		visual.visibility_range_begin = RESIDENT.LOD_START[level]
 		visual.visibility_range_end = RESIDENT.LOD_END[level]
 		add_child(visual)
 
-	var crest := SphereMesh.new()
-	crest.radius = 0.08
-	crest.height = 0.16
-	crest.radial_segments = 8
-	crest.rings = 4
+	var crest := BATCHER.shared_sphere("comp_crest", 0.08, 0.16, 8, 4)
 	var badge := MeshInstance3D.new()
 	badge.mesh = crest
 	badge.material_override = accent
 	badge.position = Vector3(0, 1.32, -0.22)
 	badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	badge.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	badge.visibility_range_end = 28.0
 	add_child(badge)
 
@@ -59,6 +55,8 @@ func _ready() -> void:
 	_label.font_size = 46
 	_label.pixel_size = 0.005
 	_label.outline_size = 8
+	_label.visibility_range_end = 22.0
+	_label.visibility_range_end_margin = 3.0
 	add_child(_label)
 	_sync_following()
 
@@ -95,15 +93,19 @@ func _process(delta: float) -> void:
 		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
 		desired.y = _player_ref.global_position.y
-	var distance := global_position.distance_to(desired)
-	if distance > 20.0:
+	var dsq := global_position.distance_squared_to(desired)
+	if dsq > 400.0:
 		global_position = desired
-	elif distance > 2.0:
+	elif dsq > 4.0:
 		global_position = global_position.move_toward(desired, 4.8 * delta)
 
 	_support_cooldown = maxf(0.0, _support_cooldown - delta)
 	if _support_cooldown > 0.0:
 		return
+	_scan_clock -= delta
+	if _scan_clock > 0.0:
+		return
+	_scan_clock = 0.25
 
 	var nearest := _nearest_foe(_player_ref.global_position, 14.0)
 	if nearest == null:
@@ -171,11 +173,11 @@ func _process(delta: float) -> void:
 
 func _nearest_foe(center: Vector3, max_dist: float) -> Node3D:
 	var best: Node3D = null
-	var best_d := max_dist
+	var best_sq := max_dist * max_dist
 	for foe in get_tree().get_nodes_in_group("enemy"):
 		if foe is Node3D and is_instance_valid(foe) and not foe.is_queued_for_deletion():
-			var d := (foe as Node3D).global_position.distance_to(center)
-			if d < best_d:
-				best_d = d
+			var dsq := (foe as Node3D).global_position.distance_squared_to(center)
+			if dsq < best_sq:
+				best_sq = dsq
 				best = foe as Node3D
 	return best

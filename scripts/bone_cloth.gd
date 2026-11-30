@@ -234,6 +234,7 @@ static func _retint(root: Node3D, tint: Color) -> void:
 		# Cloth must not be treated as a wall by the entity culler: soft, thin
 		# and see-through-around, a hanging banner is not an occluder.
 		mi.add_to_group("cloth_soft")
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		var surfaces := mi.mesh.get_surface_count()
 		for i in range(surfaces):
 			var src := mi.get_active_material(i)

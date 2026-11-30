@@ -47,6 +47,21 @@ var _target := Vector3.ZERO
 var _warning: MeshInstance3D
 var _label: Label3D
 var _dead := false
+var _view_culled := false
+
+
+func set_view_culled(hidden: bool) -> void:
+	if _view_culled == hidden:
+		return
+	_view_culled = hidden
+	if _visual != null and is_instance_valid(_visual):
+		_visual.visible = not hidden
+	if _label != null and is_instance_valid(_label):
+		_label.visible = not hidden
+
+
+func is_view_culled() -> bool:
+	return _view_culled
 
 
 func _ready() -> void:
@@ -76,6 +91,8 @@ func _ready() -> void:
 	_visual = (KEEPER if is_keeper else (DRAGON if is_dragon else (BLUE_DEMON if is_vault else DEMON))).instantiate() as Node3D
 	_visual.scale = Vector3.ONE * (0.72 if is_dragon else 0.68)
 	add_child(_visual)
+	for child in _visual.find_children("*", "MeshInstance3D", true, false):
+		(child as MeshInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_animation = _visual.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	_play_animation("Flying_Idle" if is_dragon else "Idle")
 	_label = Label3D.new()
@@ -84,9 +101,12 @@ func _ready() -> void:
 	_label.font_size = 48
 	_label.pixel_size = 0.006
 	_label.outline_size = 8
+	_label.visibility_range_end = 22.0
+	_label.visibility_range_end_margin = 3.0
 	add_child(_label)
 	_update_label()
 	_warning = MeshInstance3D.new()
+	_warning.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_warning.mesh = _disc_mesh(2.6)
 	if _warning_material == null:
 		_warning_material = StandardMaterial3D.new()
@@ -128,16 +148,18 @@ static func _ring_mesh() -> TorusMesh:
 
 
 func _active_target() -> Node3D:
+	if get_tree().get_node_count_in_group("decoy") == 0:
+		return _player
 	for node in get_tree().get_nodes_in_group("decoy"):
 		if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
 			var r := float(node.get_meta("taunt_radius", 9.0))
-			if global_position.distance_to(node.global_position) <= r:
+			if global_position.distance_squared_to(node.global_position) <= r * r:
 				return node
 	return _player
 
 
 func _physics_process(delta: float) -> void:
-	if _dead or Game.is_paused or not is_instance_valid(_player):
+	if _dead or _view_culled or Game.is_paused or not is_instance_valid(_player):
 		return
 	if _staggered:
 		_stagger_timer -= delta
@@ -343,7 +365,7 @@ func _can_target(reach: float, focus: Node3D = null) -> bool:
 	if not is_instance_valid(tgt): return false
 	var origin := global_position + Vector3(0, 1.0, 0)
 	var target := tgt.global_position + Vector3(0, 1.0, 0)
-	if origin.distance_to(target) > reach: return false
+	if origin.distance_squared_to(target) > reach * reach: return false
 	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
 	ray.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()

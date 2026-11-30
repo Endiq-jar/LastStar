@@ -17,6 +17,7 @@ signal respawned()
 ## Emitted when the player casts a Wander spell. player.gd performs the effect.
 signal spell_cast(id: String, data: Dictionary)
 signal collection_changed()
+signal auth_changed()
 
 const TOTAL_SIGILS := 12
 const MAX_STAMINA := 100.0
@@ -189,6 +190,9 @@ const OPTIONAL_DUNGEONS := preload("res://scripts/optional_dungeons.gd")
 const COMPANIONS := preload("res://scripts/companion_catalog.gd")
 const SIDE_QUESTS := preload("res://scripts/side_quest_catalog.gd")
 const NetworkGateScript := preload("res://scripts/network_gate.gd")
+const ImmediateBatcherScript := preload("res://scripts/performance/immediate_batcher.gd")
+const AuthManagerScript := preload("res://scripts/auth_manager.gd")
+const AuthGateScript := preload("res://scripts/auth_gate.gd")
 const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -517,6 +521,9 @@ const BACKPACK_BONUS := [0, 5, 10]
 const BACKPACK_PRICES := [0, 100, 250]
 var owned_backpacks: Array[int] = [0]
 var equipped_backpack := 0
+var _batcher: Node
+var _auth_manager: Node
+var _auth_gate: CanvasLayer
 var _network_gate: CanvasLayer
 var _net_prev_paused := false
 var _net_prev_tree_paused := false
@@ -528,9 +535,114 @@ func _ready() -> void:
 	load_quality()
 	_setup_game_controls()
 	_setup_settings()
+	_setup_batcher()
+	_setup_auth()
 	_setup_network_gate()
-	reset_run()
+	reset_account_state()
 	load_collection()
+
+
+func _setup_batcher() -> void:
+	_batcher = ImmediateBatcherScript.new()
+	add_child(_batcher)
+
+
+func batcher() -> Node:
+	return _batcher
+
+
+func _setup_auth() -> void:
+	_auth_manager = AuthManagerScript.new()
+	_auth_manager.connect("auth_succeeded", _on_auth_succeeded)
+	_auth_manager.connect("signed_out", _on_auth_signed_out)
+	add_child(_auth_manager)
+	_auth_gate = AuthGateScript.new()
+	add_child(_auth_gate)
+	_auth_gate.call("setup", _auth_manager)
+
+
+func auth_manager() -> Node:
+	return _auth_manager
+
+
+func auth_gate() -> CanvasLayer:
+	return _auth_gate
+
+
+func is_authenticated() -> bool:
+	return _auth_manager != null and bool(_auth_manager.call("is_signed_in"))
+
+
+func ensure_authenticated() -> void:
+	if not is_authenticated() and _auth_gate != null:
+		_auth_gate.call("open_gate", false)
+
+
+func show_auth_gate(allow_cancel: bool = true) -> void:
+	if is_authenticated():
+		save_collection()
+	if _auth_gate != null:
+		_auth_gate.call("open_gate", allow_cancel)
+
+
+func sign_out_account() -> void:
+	if is_authenticated():
+		save_collection()
+	if _auth_manager != null:
+		_auth_manager.call("sign_out")
+
+
+func _on_auth_succeeded(_session: Dictionary) -> void:
+	reset_account_state()
+	load_collection()
+	auth_changed.emit()
+
+
+func _on_auth_signed_out() -> void:
+	reset_account_state()
+	auth_changed.emit()
+	var scene := get_tree().current_scene
+	if scene != null and scene.scene_file_path != MENU_PATH:
+		quit_to_menu()
+	if _auth_gate != null:
+		_auth_gate.call("open_gate", false)
+
+
+func reset_account_state() -> void:
+	coins = 150
+	starlight = 30
+	potions = 2
+	character_levels = [1, 1, 1]
+	collectibles.clear()
+	wish_count = 0
+	guard_story.clear()
+	settlement_quests.clear()
+	ashvale_hollow_cleared = false
+	dungeon_clears.clear()
+	wander_levels.clear()
+	wander_slots.clear()
+	outfit_style = 0
+	owned_outfits = [0, 1, 2]
+	owned_weapons.clear()
+	equipped_weapon = ""
+	owned_wayfarer_armor = false
+	equipped_wayfarer_armor = false
+	owned_cosmetics.clear()
+	equipped_cosmetic = ""
+	owned_blueprints.clear()
+	dropped_items.clear()
+	next_drop_id = 1
+	owned_backpacks = [0]
+	equipped_backpack = 0
+	wander = null
+	reset_run()
+	collection_changed.emit()
+
+
+func _collection_save_path() -> String:
+	if _auth_manager != null and bool(_auth_manager.call("is_signed_in")):
+		return str(_auth_manager.call("collection_file_path"))
+	return COLLECTION_FILE
 
 
 func _setup_network_gate() -> void:
@@ -879,6 +991,9 @@ func set_paused(paused: bool) -> void:
 
 
 func start_game() -> void:
+	if not is_authenticated() and _auth_gate != null and not bool(_auth_gate.call("_is_automated_env")):
+		ensure_authenticated()
+		return
 	reset_run()
 	load_collection()
 	pending_unpause = true
@@ -934,7 +1049,7 @@ func save_collection() -> bool:
 	cfg.set_value("wander", "slots", wander_slots)
 	cfg.set_value("story", "dropped_items", dropped_items)
 	cfg.set_value("story", "next_drop_id", next_drop_id)
-	var err := cfg.save(COLLECTION_FILE)
+	var err := cfg.save(_collection_save_path())
 	if err != OK:
 		push_warning("LastStar: could not save the offline collection (%d)" % err)
 	return err == OK
@@ -942,7 +1057,7 @@ func save_collection() -> bool:
 
 func load_collection() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(COLLECTION_FILE) != OK:
+	if cfg.load(_collection_save_path()) != OK:
 		return
 	var saved_sigils = cfg.get_value("story", "sigils_seen", {})
 	sigils_seen = saved_sigils if saved_sigils is Dictionary else {}

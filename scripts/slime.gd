@@ -99,6 +99,7 @@ func _build() -> void:
 	_body_mat = _body_material(element)
 	body.material_override = _body_mat
 	body.position.y = 0.40
+	body.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_mesh_root.add_child(body)
 
 	var body_lod := MeshInstance3D.new()
@@ -109,6 +110,7 @@ func _build() -> void:
 	body_lod.visibility_range_begin = 26.0
 	body_lod.visibility_range_end = 140.0
 	body_lod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body_lod.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_mesh_root.add_child(body_lod)
 
 	var outline := MeshInstance3D.new()
@@ -116,6 +118,7 @@ func _build() -> void:
 	outline.material_override = _outline_material()
 	outline.position.y = 0.40
 	outline.visibility_range_end = 28.0
+	outline.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_mesh_root.add_child(outline)
 
 	_core = MeshInstance3D.new()
@@ -124,6 +127,7 @@ func _build() -> void:
 	_core.material_override = _core_mat
 	_core.position = Vector3(0, 0.42, -0.22)
 	_core.visibility_range_end = 55.0
+	_core.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_mesh_root.add_child(_core)
 
 	# Two glowing eyes.
@@ -133,6 +137,7 @@ func _build() -> void:
 		eye.material_override = _eye_material()
 		eye.position = Vector3(0.115 * side, 0.50, -0.365)
 		eye.visibility_range_end = 28.0
+		eye.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		_mesh_root.add_child(eye)
 
 	# No per-slime OmniLight3D.
@@ -386,10 +391,12 @@ func _physics_process(delta: float) -> void:
 
 
 func _active_target() -> Node3D:
+	if get_tree().get_node_count_in_group("decoy") == 0:
+		return _player
 	for node in get_tree().get_nodes_in_group("decoy"):
 		if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
 			var r := float(node.get_meta("taunt_radius", 9.0))
-			if global_position.distance_to(node.global_position) <= r:
+			if global_position.distance_squared_to(node.global_position) <= r * r:
 				return node
 	return _player
 

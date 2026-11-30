@@ -649,11 +649,43 @@ func _buy_potion() -> void:
 
 
 func _profile() -> void:
+	_line("ACCOUNT", 23, UI.ACCENT)
+	var auth := Game.auth_manager()
+	if auth != null and bool(auth.call("is_signed_in")):
+		var dname := str(auth.call("current_display_name"))
+		var prov := str(auth.call("provider_label"))
+		var email := str(auth.call("current_email"))
+		var uid := str(auth.call("current_uid"))
+		_line("Signed in as: %s (%s)" % [dname, prov])
+		if email != "":
+			_line("Email: %s" % email, 15)
+		_line("Account ID: %s · Isolated save folder active" % uid, 14)
+		if bool(auth.call("is_guest")):
+			_action("Upgrade Guest / Sign in with Google or Email", _switch_account)
+		else:
+			_action("Switch Account", _switch_account)
+		_action("Sign Out", _sign_out_account)
+	else:
+		_line("No account signed in.")
+		_action("Sign In / Create Account", _switch_account)
 	_line("THE TRAVELLER", 26, UI.ACCENT)
 	_line("Active character: %s  ·  Level %d" % [Game.character()["name"], Game.character_levels[Game.party_index]])
 	_line("This expedition: %d sigils  ·  %d slimes  ·  %d waypoints" % [Game.sigils_collected, Game.slimes_defeated, Game.waypoints_activated])
 	_line("Offline collection: %d wishes  ·  %d different treasures" % [Game.wish_count, Game.collectibles.size()])
-	_line("Ane, starlight, levels, potions and treasures are saved on this device. Story objectives and waypoints are saved on this device.")
+	_line("Ane, starlight, levels, potions and treasures are saved per account on this device. Story objectives and waypoints are saved per account.")
+
+
+func _switch_account() -> void:
+	close_menu()
+	if not home_mode:
+		Game.save_collection()
+		Game.quit_to_menu()
+	Game.show_auth_gate(home_mode and Game.is_authenticated())
+
+
+func _sign_out_account() -> void:
+	close_menu()
+	Game.sign_out_account()
 
 
 func _settings() -> void:

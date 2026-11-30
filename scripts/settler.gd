@@ -2,6 +2,7 @@ extends Node3D
 ## Every resident keeps the same quest identity regardless of visual LOD.
 ## Shared meshes reduce draw calls; each resident draws just one two-surface LOD.
 const DATA := preload("res://scripts/settlement_data.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 const LOD_START := [0.0, 10.0, 25.0, 50.0]
 const LOD_END := [10.0, 25.0, 50.0, 100.0]
 var site_id := ""
@@ -37,10 +38,6 @@ static func _round_head(segments: int, rings: int) -> SphereMesh:
 	return mesh
 
 
-static func _append(tool: SurfaceTool, mesh: Mesh, at: Vector3) -> void:
-	tool.append_from(mesh, 0, Transform3D(Basis.IDENTITY, at))
-
-
 static func _shawl(top_r: float, bottom_r: float, h: float, segments: int) -> CylinderMesh:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = top_r
@@ -51,58 +48,65 @@ static func _shawl(top_r: float, bottom_r: float, h: float, segments: int) -> Cy
 	return mesh
 
 
+static func shared_lod(level: int) -> ArrayMesh:
+	if _lod_meshes.is_empty():
+		for l in range(4):
+			_lod_meshes.append(_make_lod(l))
+	return _lod_meshes[clampi(level, 0, _lod_meshes.size() - 1)]
+
+
 static func _make_lod(level: int) -> ArrayMesh:
-	var cloth := SurfaceTool.new()
-	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var skin := SurfaceTool.new()
-	skin.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cloth := BATCHER.ImmediateBuffer.new()
+	cloth.begin(true, true, false, 96, 256)
+	var skin := BATCHER.ImmediateBuffer.new()
+	skin.begin(true, true, false, 64, 192)
 	if level == 3:
-		_append(cloth, _box(Vector3(0.48, 1.45, 0.32)), Vector3(0, 0.73, 0))
-		_append(skin, _box(Vector3(0.36, 0.38, 0.36)), Vector3(0, 1.75, 0))
+		cloth.add_box(Vector3(0, 0.73, 0), Vector3(0.48, 1.45, 0.32))
+		skin.add_box(Vector3(0, 1.75, 0), Vector3(0.36, 0.38, 0.36))
 	else:
 		var segments: int = [12, 8, 6][level]
 		var rings: int = [6, 4, 3][level]
-		_append(cloth, _round_body(segments, rings), Vector3(0, 1.04, 0))
-		_append(cloth, _shawl(0.18, 0.33, 0.24, segments), Vector3(0, 1.38, 0))
-		_append(cloth, _shawl(0.22, 0.34, 0.36, segments), Vector3(0, 0.72, 0))
-		_append(skin, _round_head(segments, rings), Vector3(0, 1.75, 0))
-		var limb := _box(Vector3(0.18, 0.55, 0.21))
+		cloth.append_mesh(_round_body(segments, rings), Transform3D(Basis.IDENTITY, Vector3(0, 1.04, 0)))
+		cloth.append_mesh(_shawl(0.18, 0.33, 0.24, segments), Transform3D(Basis.IDENTITY, Vector3(0, 1.38, 0)))
+		cloth.append_mesh(_shawl(0.22, 0.34, 0.36, segments), Transform3D(Basis.IDENTITY, Vector3(0, 0.72, 0)))
+		skin.append_mesh(_round_head(segments, rings), Transform3D(Basis.IDENTITY, Vector3(0, 1.75, 0)))
 		for side in [-1.0, 1.0]:
-			_append(cloth, limb, Vector3(side * 0.13, 0.27, 0))
-			if level < 2: _append(cloth, limb, Vector3(side * 0.35, 1.05, 0))
-	var result := ArrayMesh.new()
-	cloth.commit(result)
-	skin.commit(result)
-	return result
+			cloth.add_box(Vector3(side * 0.13, 0.27, 0), Vector3(0.18, 0.55, 0.21))
+			if level < 2:
+				cloth.add_box(Vector3(side * 0.35, 1.05, 0), Vector3(0.18, 0.55, 0.21))
+	var result := cloth.commit()
+	return skin.commit(result)
 
 
 func _ready() -> void:
 	add_to_group("story_npc")
+	add_to_group("block_entity")
 	var site := DATA.by_id(site_id)
 	var person := DATA.resident(site_id, resident_index)
 	if _skin == null:
-		_skin = StandardMaterial3D.new()
-		_skin.albedo_color = Color(0.76, 0.59, 0.49)
-		for level in range(4): _lod_meshes.append(_make_lod(level))
+		_skin = BATCHER.shared_standard_material("resident_skin", Color(0.76, 0.59, 0.49), 0.72)
 	var color_index: int = abs((site_id + str(resident_index)).hash()) % 12
 	if not _clothes.has(color_index):
-		var cloth := StandardMaterial3D.new()
-		cloth.albedo_color = Color.from_hsv(float(color_index) / 12.0, 0.38, 0.62)
-		_clothes[color_index] = cloth
+		_clothes[color_index] = BATCHER.shared_standard_material(
+			"resident_cloth_%d" % color_index,
+			Color.from_hsv(float(color_index) / 12.0, 0.38, 0.62),
+			0.82
+		)
 	for level in range(4):
 		var visual := MeshInstance3D.new()
 		visual.name = "ResidentLOD%d" % level
-		visual.mesh = _lod_meshes[level]
+		visual.mesh = shared_lod(level)
 		visual.set_surface_override_material(0, _clothes[color_index])
 		visual.set_surface_override_material(1, _skin)
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		visual.visibility_range_begin = LOD_START[level]
 		visual.visibility_range_end = LOD_END[level]
 		add_child(visual)
 	var label := Label3D.new()
 	label.text = "%s · %s\n%s  |  F / Talk" % [person.get("name", "Resident"), person.get("role", ""), site.get("name", "")]
 	label.position.y = 2.3
-	label.visibility_range_end = 24.0
+	label.visibility_range_end = 22.0
 	label.visibility_range_end_margin = 3.0
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48

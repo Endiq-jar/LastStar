@@ -17,6 +17,7 @@ const VegMeshes := preload("res://scripts/performance/vegetation_meshes.gd")
 const EntityCullerScript := preload("res://scripts/performance/entity_culler.gd")
 const BoneCloth := preload("res://scripts/bone_cloth.gd")
 const BiomeCrystals := preload("res://scripts/biome_crystals.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 
 const ENEMY_COUNT := 14
 
@@ -135,7 +136,8 @@ func _autotune_performance() -> void:
 		return
 	_perf_done = true
 	var avg_ms := (_perf_accum / float(measured)) * 1000.0
-	print("LastStar: average frame time %.1f ms over %d frames" % [avg_ms, measured])
+	if OS.is_debug_build():
+		print("LastStar: average frame time %.1f ms over %d frames" % [avg_ms, measured])
 	# Worse than ~24 fps: shed effects instead of stuttering.
 	if avg_ms > 42.0 and Game.quality_tier > 1:
 		Game.set_quality_tier(1)
@@ -182,7 +184,8 @@ func _check_rendered_frame() -> void:
 		problems.append("no Environment assigned")
 	if problems.is_empty():
 		return
-	push_warning("LastStar: render state problem (%s) - repairing" % ", ".join(problems))
+	if OS.is_debug_build():
+		push_warning("LastStar: render state problem (%s) - repairing" % ", ".join(problems))
 	repair_render()
 
 
@@ -445,6 +448,7 @@ func _setup_environment() -> void:
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.09
 	env.adjustment_saturation = 1.10
+	env.sdfgi_enabled = false
 
 	environment.environment = env
 	_grade_env(env)
@@ -452,6 +456,7 @@ func _setup_environment() -> void:
 	sun.light_color = Color(1.0, 0.95, 0.86)
 	# Matches the daytime value the day/night pass computes.
 	sun.light_energy = 1.35
+	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	# A wider angular diameter is the only thing that actually softens a
 	# directional shadow: shadow_blur only feathers the edge of a hard silhouette,
 	# and at 0.4 degrees the sun was effectively a point source, so the character
@@ -577,6 +582,7 @@ func begin_dungeon_atmosphere(owner: Node, actor: Node3D) -> void:
 	_dungeon_lantern.light_energy = 0.92
 	_dungeon_lantern.omni_range = 15.0
 	_dungeon_lantern.shadow_enabled = false
+	_dungeon_lantern.light_bake_mode = Light3D.BAKE_DISABLED
 	_dungeon_lantern.position = Vector3(0, 2.3, 0)
 	actor.add_child(_dungeon_lantern)
 
@@ -745,19 +751,12 @@ func _build_spawn_glade() -> void:
 	# A ring of standing stones with a glowing wind altar at the spawn point.
 	var altar := Node3D.new()
 	altar.name = "WindAltar"
+	altar.add_to_group("block_entity")
 	altar.position = center
 	add_child(altar)
 
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.emission_enabled = true
-	# Emission colours that are already at 0.9-1.0 in a channel have nowhere to go
-	# once multiplied by an energy above 1: they clip, and the result reads as a
-	# flat white wedge rather than a glow. Kept under 1.0 with a modest energy so
-	# glow picks up the excess instead of the tonemapper flattening it.
+	var glow := BATCHER.shared_unshaded_material("altar_glow", Color(0.55, 0.86, 0.82), 1.25)
 	glow.emission = Color(0.40, 0.86, 0.80)
-	glow.emission_energy_multiplier = 1.25
-	glow.albedo_color = Color(0.55, 0.86, 0.82)
 
 	var disc := MeshInstance3D.new()
 	var cylinder := CylinderMesh.new()
@@ -767,19 +766,16 @@ func _build_spawn_glade() -> void:
 	cylinder.radial_segments = 24
 	disc.mesh = cylinder
 	disc.material_override = glow
+	disc.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	altar.add_child(disc)
 
 	var stone := MeshInstance3D.new()
 	# A monolith with a taper, not a 1x2.2x0.6 box. Knee-high on the altar, not
 	# chest-high: the glowing disc is the thing to look at here.
 	stone.mesh = VegMeshes.trunk(1.5, 0.5, 0.26, 0.10, 5)
-	var sm := StandardMaterial3D.new()
-	# 0.82 albedo under a 1.3-energy sun clipped to white; these read as blank
-	# white slabs. A weathered grey stone matches the rock band on the terrain.
-	sm.albedo_color = Color(0.44, 0.45, 0.49)
-	sm.roughness = 0.85
-	sm.metallic = 0.0
+	var sm := BATCHER.shared_standard_material("glade_stone", Color(0.44, 0.45, 0.49), 0.85, 0.0)
 	stone.material_override = sm
+	stone.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	stone.position.y = 0.75
 	stone.rotation_degrees = Vector3(0, 25, 0)
 	altar.add_child(stone)
@@ -822,6 +818,8 @@ func _build_spawn_glade() -> void:
 		var mesh := VegMeshes.trunk(ph, 0.46, 0.18, _rng.randf_range(-0.06, 0.06), 6)
 		pillar.mesh = mesh
 		pillar.material_override = sm
+		pillar.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		pillar.add_to_group("block_entity")
 		pillar.position = center + Vector3(cos(a) * 11.0, -0.4, sin(a) * 11.0)
 		pillar.rotation_degrees = Vector3(0, rad_to_deg(a) + 8.0, _rng.randf_range(-5.0, 5.0))
 		_props.add_child(pillar)
@@ -844,6 +842,7 @@ func _build_spawn_glade() -> void:
 	light.light_color = Color(0.55, 0.95, 0.9)
 	light.light_energy = 3.0
 	light.omni_range = 14.0
+	light.light_bake_mode = Light3D.BAKE_DISABLED
 	light.position = center + Vector3(0, 2.0, 0)
 	add_child(light)
 
@@ -893,13 +892,10 @@ func _stone_material() -> StandardMaterial3D:
 
 
 func _load_stone_tex(path: String) -> Texture2D:
-	if not ResourceLoader.exists(path):
+	var tex := BATCHER.shared_texture(path)
+	if tex == null and OS.is_debug_build():
 		push_warning("LastStar: missing stone texture " + path)
-		return null
-	var t := load(path)
-	if t is Texture2D:
-		return t as Texture2D
-	return null
+	return tex
 
 
 func _scatter_landmarks() -> void:
@@ -922,6 +918,7 @@ func _scatter_landmarks() -> void:
 		if y < 2.0 or y > 90.0 or _is_wet(x, z):
 			continue
 		var gate := Node3D.new()
+		gate.add_to_group("block_entity")
 		gate.position = Vector3(x, y, z)
 		gate.rotation.y = _rng.randf() * TAU
 		_props.add_child(gate)
@@ -933,6 +930,7 @@ func _scatter_landmarks() -> void:
 			var pillar := MeshInstance3D.new()
 			pillar.mesh = VegMeshes.trunk(8.5, 0.72, 0.22, 0.05 * side, 7)
 			pillar.material_override = stone_mat
+			pillar.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			pillar.position = Vector3(2.6 * side, 0.0, 0)
 			gate.add_child(pillar)
 			var pcol := CollisionShape3D.new()
@@ -942,6 +940,7 @@ func _scatter_landmarks() -> void:
 		var lintel := MeshInstance3D.new()
 		lintel.mesh = lintel_box
 		lintel.material_override = stone_mat
+		lintel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		lintel.position.y = 8.4
 		gate.add_child(lintel)
 		var lcol := CollisionShape3D.new()
@@ -977,6 +976,7 @@ func _scatter_landmarks() -> void:
 		if y < 1.5 or _is_wet(x, z):
 			continue
 		var cluster := Node3D.new()
+		cluster.add_to_group("block_entity")
 		cluster.position = Vector3(x, y - 0.2, z)
 		_props.add_child(cluster)
 		var cbody := StaticBody3D.new()
@@ -994,6 +994,7 @@ func _scatter_landmarks() -> void:
 			crystal.mesh = mesh
 			crystal.material_override = cmat
 			crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			crystal.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			crystal.visibility_range_end = 220.0
 			var cpos := Vector3(_rng.randf_range(-1.2, 1.2), h * 0.5, _rng.randf_range(-1.2, 1.2))
 			var crot := Vector3(_rng.randf_range(-18, 18), _rng.randf() * 360, _rng.randf_range(-18, 18))
@@ -1050,6 +1051,7 @@ func _scatter_landmarks() -> void:
 		if y < 2.5 or _is_wet(x, z):
 			continue
 		var camp := Node3D.new()
+		camp.add_to_group("block_entity")
 		camp.position = Vector3(x, y, z)
 		_props.add_child(camp)
 		var camp_body := StaticBody3D.new()
@@ -1064,6 +1066,7 @@ func _scatter_landmarks() -> void:
 			var log_mesh := MeshInstance3D.new()
 			log_mesh.mesh = log_cyl
 			log_mesh.material_override = wood
+			log_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			var aa := TAU * float(k) / 3.0
 			log_mesh.position = Vector3(cos(aa) * 0.5, 0.2, sin(aa) * 0.5)
 			log_mesh.rotation_degrees = Vector3(74, rad_to_deg(aa), 0)
@@ -1073,6 +1076,7 @@ func _scatter_landmarks() -> void:
 		fire.material_override = fm
 		fire.position.y = 0.4
 		fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fire.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		camp.add_child(fire)
 		if not fire_tween_started:
 			fire_tween_started = true
@@ -1085,6 +1089,7 @@ func _scatter_landmarks() -> void:
 				var post := MeshInstance3D.new()
 				post.mesh = post_mesh
 				post.material_override = wood
+				post.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 				post.position = Vector3(1.7 * side, 1.3, 1.7 * front)
 				camp.add_child(post)
 				var pcol := CollisionShape3D.new()
@@ -1094,6 +1099,7 @@ func _scatter_landmarks() -> void:
 		var roof := MeshInstance3D.new()
 		roof.mesh = roof_mesh
 		roof.material_override = wood
+		roof.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		roof.position.y = 2.7
 		camp.add_child(roof)
 		var rcol := CollisionShape3D.new()
@@ -1298,7 +1304,10 @@ func _build_entity_culler() -> void:
 	culler.set_script(EntityCullerScript)
 	add_child(culler)
 	culler.call("setup", terrain, _props)
-	for group_name in ["enemy", "sigil", "waypoint"]:
+	var settlements := get_node_or_null("Settlements")
+	if settlements is Node3D:
+		culler.call("add_occluder_root", settlements)
+	for group_name in ["enemy", "sigil", "waypoint", "block_entity"]:
 		culler.call("register_group", group_name)
 	_culler = culler
 
@@ -1443,7 +1452,8 @@ func _build_grass_field() -> void:
 	var player := get_node_or_null("Player")
 	var t := get_node_or_null("Terrain")
 	if player == null or t == null:
-		push_warning("LastStar: no player/terrain - grass field not built")
+		if OS.is_debug_build():
+			push_warning("LastStar: no player/terrain - grass field not built")
 		return
 	var field := Node3D.new()
 	field.set_script(GrassFieldScript)
@@ -1483,7 +1493,8 @@ func _build_environment_vegetation(t: Node, player: Node3D) -> void:
 		# strength it asks for is the strength its shader uses.
 		var mat: ShaderMaterial = VegPresets.material_for(spec)
 		if mat == null:
-			push_warning("LastStar: no material for species %s" % spec["name"])
+			if OS.is_debug_build():
+				push_warning("LastStar: no material for species %s" % spec["name"])
 			continue
 		wind.call("register_material", mat)
 

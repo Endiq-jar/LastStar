@@ -702,12 +702,31 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
           } >> "$GITHUB_ENV"
 
-      - name: Embed Gemini NPC key if secret set
+      - name: Embed Gemini NPC & Google Auth keys if secrets set
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          python3 -c 'import json, os; k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip(); open("scripts/npc_ai_secret.gd", "w", encoding="utf-8").write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n") if k else None; print("::notice::Gemini NPC key embedded." if k else "::notice::No GEMINI_API_KEY secret set - offline fallback active.")'
+          python3 - <<'EOF'
+          import json, os
+          k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip()
+          if k:
+              with open("scripts/npc_ai_secret.gd", "w", encoding="utf-8") as fh:
+                  fh.write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n")
+              print("::notice::Gemini NPC key embedded.")
+          else:
+              print("::notice::No GEMINI_API_KEY secret set - offline fallback active.")
+          cid = (os.environ.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip()
+          csec = (os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip()
+          if cid:
+              with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:
+                  fh.write("extends RefCounted\nstatic func client_id() -> String:\n\treturn " + json.dumps(cid) + "\nstatic func client_secret() -> String:\n\treturn " + json.dumps(csec) + "\n")
+              print("::notice::Google OAuth client ID embedded.")
+          else:
+              print("::notice::No GOOGLE_CLIENT_ID secret set - Email/Password and Guest active.")
+          EOF
 
       - name: Import project
         run: |
@@ -791,7 +810,7 @@ jobs:
 
       - name: Clean embedded secret
         if: always()
-        run: rm -f scripts/npc_ai_secret.gd
+        run: rm -f scripts/npc_ai_secret.gd scripts/auth_secret.gd
 
       - name: Upload export diagnostics
         if: always()
@@ -918,12 +937,31 @@ jobs:
           cp rust/target/release/liblaststar_native.so \
             addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
 
-      - name: Embed Gemini NPC key if secret set
+      - name: Embed Gemini NPC & Google Auth keys if secrets set
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          python3 -c 'import json, os; k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip(); open("scripts/npc_ai_secret.gd", "w", encoding="utf-8").write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n") if k else None; print("::notice::Gemini NPC key embedded." if k else "::notice::No GEMINI_API_KEY secret set - offline fallback active.")'
+          python3 - <<'EOF'
+          import json, os
+          k = (os.environ.get("GEMINI_KEY") or os.environ.get("GOOGLE_KEY") or "").strip()
+          if k:
+              with open("scripts/npc_ai_secret.gd", "w", encoding="utf-8") as fh:
+                  fh.write("extends RefCounted\nstatic func key() -> String:\n\treturn " + json.dumps(k) + "\n")
+              print("::notice::Gemini NPC key embedded.")
+          else:
+              print("::notice::No GEMINI_API_KEY secret set - offline fallback active.")
+          cid = (os.environ.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip()
+          csec = (os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip()
+          if cid:
+              with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:
+                  fh.write("extends RefCounted\nstatic func client_id() -> String:\n\treturn " + json.dumps(cid) + "\nstatic func client_secret() -> String:\n\treturn " + json.dumps(csec) + "\n")
+              print("::notice::Google OAuth client ID embedded.")
+          else:
+              print("::notice::No GOOGLE_CLIENT_ID secret set - Email/Password and Guest active.")
+          EOF
 
       - name: Import project
         run: |
@@ -972,7 +1010,7 @@ jobs:
 
       - name: Clean embedded secret
         if: always()
-        run: rm -f scripts/npc_ai_secret.gd
+        run: rm -f scripts/npc_ai_secret.gd scripts/auth_secret.gd
 
       - name: Upload desktop builds
         uses: actions/upload-artifact@v6.0.0

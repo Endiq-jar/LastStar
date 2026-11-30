@@ -5,6 +5,8 @@ extends Control
 const UI := preload("res://scripts/ui_style.gd")
 const AdventureMenu := preload("res://scripts/adventure_menu.gd")
 var _home_menu: Control
+var _account_label: Label
+var _account_btn: Button
 const TITLE_BACKGROUND := preload("res://assets/ui/celestial_title.webp")
 
 @onready var start_btn: Button = %StartButton
@@ -29,6 +31,9 @@ func _ready() -> void:
 	_update_quality_label()
 	_fill_party()
 	_build_home_navigation()
+	Game.auth_changed.connect(_refresh_account_bar)
+	_refresh_account_bar()
+	Game.ensure_authenticated.call_deferred()
 
 
 func _build_home_navigation() -> void:
@@ -52,12 +57,53 @@ func _build_home_navigation() -> void:
 		UI.icon(button, page)
 		button.pressed.connect(_open_home_page.bind(page))
 		grid.add_child(button)
+	var acc_row := HBoxContainer.new()
+	acc_row.name = "AccountRow"
+	acc_row.add_theme_constant_override("separation", 8)
+	box.add_child(acc_row)
+	box.move_child(acc_row, grid.get_index() + 1)
+	_account_label = Label.new()
+	_account_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_account_label.add_theme_font_size_override("font_size", 13)
+	_account_label.add_theme_color_override("font_color", UI.TEXT)
+	_account_label.clip_text = true
+	acc_row.add_child(_account_label)
+	_account_btn = Button.new()
+	_account_btn.name = "AccountSwitchButton"
+	_account_btn.custom_minimum_size = Vector2(128, 36)
+	UI.button(_account_btn, false, true)
+	_account_btn.pressed.connect(_on_account_pressed)
+	acc_row.add_child(_account_btn)
 	_home_menu = AdventureMenu.new()
 	_home_menu.set("home_mode", true)
 	add_child(_home_menu)
 
 
+func _refresh_account_bar() -> void:
+	if _account_label == null or _account_btn == null:
+		return
+	var mgr := Game.auth_manager()
+	if mgr != null and bool(mgr.call("is_signed_in")):
+		var dname := str(mgr.call("current_display_name"))
+		var prov := str(mgr.call("provider_label"))
+		_account_label.text = "%s · %s" % [dname, prov]
+		_account_btn.text = "Switch / Account"
+	else:
+		_account_label.text = "Not signed in"
+		_account_btn.text = "Sign In"
+
+
+func _on_account_pressed() -> void:
+	if Game.is_authenticated():
+		Game.show_auth_gate(true)
+	else:
+		Game.ensure_authenticated()
+
+
 func _open_home_page(page: String) -> void:
+	if not Game.is_authenticated() and DisplayServer.get_name() != "headless":
+		Game.ensure_authenticated()
+		return
 	_home_menu.call("open_menu", page)
 
 
@@ -122,4 +168,7 @@ func _fill_party() -> void:
 
 
 func _on_start() -> void:
+	if not Game.is_authenticated() and DisplayServer.get_name() != "headless":
+		Game.ensure_authenticated()
+		return
 	Game.start_game()

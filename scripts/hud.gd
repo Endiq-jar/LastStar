@@ -35,6 +35,12 @@ var _adventure_menu: Control
 var _toast_tween: Tween
 var _context_button: Button
 var _context_clock := 0.0
+var _compass_clock := 0.0
+var _last_compass := ""
+var _last_energy := -1.0
+var _last_stamina := -1.0
+var _last_skill_alpha := -1.0
+var _last_burst_alpha := -1.0
 
 
 func _ready() -> void:
@@ -69,7 +75,8 @@ func _attach_wander() -> void:
 				_spell_wheel.call("setup", Game.wander)
 			return
 		await get_tree().process_frame
-	push_warning("LastStar: no Wander spellbook appeared - the spell wheel is inert")
+	if OS.is_debug_build():
+		push_warning("LastStar: no Wander spellbook appeared - the spell wheel is inert")
 
 
 func _build() -> void:
@@ -777,38 +784,58 @@ func _process(_delta: float) -> void:
 	if _context_clock <= 0.0:
 		_context_clock = 0.15
 		_update_nearby_object_button()
-	_update_compass()
+	_compass_clock -= _delta
+	if _compass_clock <= 0.0:
+		_compass_clock = 0.10
+		_update_compass()
 	# Guard the bars: if _build() ever bails early these are null, and assigning
 	# to a null property spams a script error every frame.
 	if _energy == null or _stamina == null:
 		return
 	if not Game.is_paused:
-		_energy.max_value = Game.max_energy()
-		_energy.value = Game.energy
-		_stamina.value = Game.stamina
+		var max_e := Game.max_energy()
+		if absf(_energy.max_value - max_e) > 0.05:
+			_energy.max_value = max_e
+		if absf(_last_energy - Game.energy) > 0.1:
+			_last_energy = Game.energy
+			_energy.value = Game.energy
+		if absf(_last_stamina - Game.stamina) > 0.1:
+			_last_stamina = Game.stamina
+			_stamina.value = Game.stamina
 		var player := get_tree().get_first_node_in_group("player")
 		if player and is_instance_valid(player) and player.has_method("skill_ready_ratio"):
 			var r: float = player.skill_ready_ratio()
-			_skill_button.modulate = Color(1, 1, 1, 0.45 + r * 0.55)
-			_burst_button.modulate = Color(1, 1, 1, 0.45 if Game.energy < float(Game.character()["burst_cost"]) else 1.0)
+			var sa := 0.45 + r * 0.55
+			if absf(_last_skill_alpha - sa) > 0.02:
+				_last_skill_alpha = sa
+				_skill_button.modulate = Color(1, 1, 1, sa)
+			var ba := 0.45 if Game.energy < float(Game.character()["burst_cost"]) else 1.0
+			if absf(_last_burst_alpha - ba) > 0.02:
+				_last_burst_alpha = ba
+				_burst_button.modulate = Color(1, 1, 1, ba)
 
 
 func _update_compass() -> void:
 	var player := get_tree().get_first_node_in_group("player")
 	if player == null or _compass == null:
 		return
-	var best := INF
+	var ppos: Vector3 = (player as Node3D).global_position
+	var best_sq := INF
 	var target: Node3D = null
 	for sigil in get_tree().get_nodes_in_group("sigil"):
 		if sigil is Node3D:
-			var d: float = player.global_position.distance_to((sigil as Node3D).global_position)
-			if d < best:
-				best = d
-				target = sigil as Node3D
+			var sn := sigil as Node3D
+			var dsq := ppos.distance_squared_to(sn.global_position)
+			if dsq < best_sq:
+				best_sq = dsq
+				target = sn
 	if target == null:
-		_compass.text = "✦ all recovered"
+		if _last_compass != "✦ all recovered":
+			_last_compass = "✦ all recovered"
+			_compass.text = _last_compass
 		return
-	var to: Vector3 = target.global_position - player.global_position
+	var best := sqrt(best_sq)
+	var to: Vector3 = target.global_position - ppos
 	to.y = 0.0
 	var bearing := atan2(-to.x, -to.z)
 	var cam_yaw := 0.0
@@ -826,7 +853,10 @@ func _update_compass() -> void:
 		arrow = "↖"
 	elif rel < -PI * 0.08:
 		arrow = "↗"
-	_compass.text = "✦ %s  %.0fm" % [arrow, best]
+	var txt := "✦ %s  %.0fm" % [arrow, best]
+	if txt != _last_compass:
+		_last_compass = txt
+		_compass.text = txt
 
 
 func _refresh_stats() -> void:
@@ -926,15 +956,7 @@ func _refresh_quest_box() -> void:
 
 
 func _compact_bar_button(button: Button, icon_key: String = "") -> void:
-	UI.button(button)
-	for sb_name in ["normal", "hover", "pressed"]:
-		var sb := button.get_theme_stylebox(sb_name)
-		if sb is StyleBoxFlat:
-			var flat := sb as StyleBoxFlat
-			flat.content_margin_left = 8
-			flat.content_margin_right = 8
-			flat.content_margin_top = 6
-			flat.content_margin_bottom = 6
+	UI.button(button, false, true)
 	if icon_key != "":
 		UI.icon(button, icon_key)
 		button.add_theme_constant_override("icon_max_width", 16)

@@ -90,7 +90,10 @@ const APERTURE_MIN := 2
 
 var _terrain: Node3D
 var _props_root: Node3D
+var _extra_occluder_roots: Array[Node3D] = []
 var _entities: Array[Node3D] = []
+var _entity_ids := {}
+var _registered_groups: PackedStringArray = PackedStringArray()
 ## Per entity: the node, the applied decision, the hysteresis counters and the
 ## measured visual extent used to pick sample points. Keyed by instance id.
 var _states := {}
@@ -106,6 +109,7 @@ var _box_count := 0
 var _box_timer := 0.0
 
 var _task_id := -1
+var _group_task_id := -1
 var _probe_timer := 0.0
 var _results: Array = []
 var _lock := Mutex.new()
@@ -128,13 +132,20 @@ func setup(terrain_node: Node3D, props_root: Node3D) -> void:
 	_refresh_boxes()
 
 
-func register_entity(node: Node3D) -> void:
-	if node == null or not is_instance_valid(node):
+func add_occluder_root(root: Node3D) -> void:
+	if root != null and is_instance_valid(root) and not _extra_occluder_roots.has(root):
+		_extra_occluder_roots.append(root)
+		_box_timer = minf(_box_timer, 0.25)
+
+
+func register_entity(node: Node3D, is_block_entity: bool = false) -> void:
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
 		return
-	if _entities.has(node):
-		return
-	_entities.append(node)
 	var id := node.get_instance_id()
+	if _entity_ids.has(id):
+		return
+	_entity_ids[id] = true
+	_entities.append(node)
 	if not _states.has(id):
 		var extent := _measure(node)
 		_states[id] = {
@@ -144,18 +155,52 @@ func register_entity(node: Node3D) -> void:
 			"grace_until": 0,
 			"half": extent.x,
 			"top": extent.y,
+			"block": is_block_entity,
 		}
 
 
-## Register every Node3D in a group - "enemy", "sigil", "waypoint" - so the
-## caller does not have to know what was spawned where.
-func register_group(group_name: String) -> void:
+func register_block_entity(node: Node3D) -> void:
+	register_entity(node, true)
+
+
+## Register every Node3D in a group - "enemy", "sigil", "waypoint", "block_entity" -
+## so the caller does not have to know what was spawned where.
+func register_group(group_name: String, is_block_entity: bool = false) -> void:
+	if not _registered_groups.has(group_name):
+		_registered_groups.append(group_name)
 	var tree := get_tree()
 	if tree == null:
 		return
+	var block := is_block_entity or group_name == "block_entity"
 	for node in tree.get_nodes_in_group(group_name):
 		if node is Node3D:
-			register_entity(node as Node3D)
+			register_entity(node as Node3D, block)
+
+
+func _sync_registered_groups() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	for g in _registered_groups:
+		var block := g == "block_entity"
+		for node in tree.get_nodes_in_group(g):
+			if node is Node3D:
+				register_entity(node as Node3D, block)
+	var alive: Array[Node3D] = []
+	for node in _entities:
+		if node != null and is_instance_valid(node) and not node.is_queued_for_deletion():
+			alive.append(node)
+		elif node != null:
+			var id := node.get_instance_id()
+			_entity_ids.erase(id)
+			_states.erase(id)
+	if alive.size() != _entities.size():
+		_entities = alive
+	for key in _states.keys():
+		var n = (_states[key] as Dictionary).get("node")
+		if n == null or not is_instance_valid(n) or (n as Node).is_queued_for_deletion():
+			_states.erase(key)
+			_entity_ids.erase(key)
 
 
 func _process(delta: float) -> void:
@@ -164,37 +209,36 @@ func _process(delta: float) -> void:
 	if not _grid_ready:
 		return
 	_poll_task()
-	# Props are static, but the box snapshot is cheap enough to rebuild
-	# occasionally and this keeps the culler correct if anything ever spawns a
-	# structure at runtime.
+	# Props are static, but streamed settlements/dungeons load/unload, so the
+	# box snapshot and dynamic groups refresh periodically when no probe task is active.
 	_box_timer -= delta
-	if _box_timer <= 0.0:
-		_box_timer = 5.0
+	if _box_timer <= 0.0 and _task_id < 0 and _group_task_id < 0:
+		_box_timer = 4.0
+		_sync_registered_groups()
 		_refresh_boxes()
 	# Re-bake the height field when the viewer has walked out from under it.
-	# Throttled to the probe interval so the cost lands at most a few times a
-	# second, and only after a real distance has been covered.
-	if _task_id < 0:
+	if _task_id < 0 and _group_task_id < 0:
 		var players := get_tree().get_nodes_in_group("player") if get_tree() != null else []
 		if not players.is_empty() and players[0] is Node3D:
 			var p := (players[0] as Node3D).global_position
 			var v := Vector2(p.x, p.z)
-			if v.distance_to(_grid_center) > GRID_EXTENT * 0.45:
+			if v.distance_squared_to(_grid_center) > (GRID_EXTENT * 0.45) * (GRID_EXTENT * 0.45):
 				_bake_terrain()
 				_grid_center = v
 	_probe_timer -= delta
-	if _probe_timer <= 0.0 and _task_id < 0:
+	if _probe_timer <= 0.0 and _task_id < 0 and _group_task_id < 0:
 		_probe_timer = _interval()
 		_launch()
 
 
 func _exit_tree() -> void:
-	# A worker writing into this object's results Array while the object is being
-	# freed is the one way this design could crash. Wait for it: the task is a
-	# few hundred microseconds of AABB maths, so this is not a stall.
+	# Wait for any active background probe before freeing.
 	if _task_id >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task_id)
 		_task_id = -1
+	if _group_task_id >= 0:
+		WorkerThreadPool.wait_for_group_task_completion(_group_task_id)
+		_group_task_id = -1
 
 
 func _interval() -> float:
@@ -208,7 +252,8 @@ func _bake_terrain() -> void:
 	if _terrain == null or not is_instance_valid(_terrain):
 		return
 	if not _terrain.has_method("get_height_at"):
-		push_warning("LastStar: entity culler has no terrain to sample")
+		if OS.is_debug_build():
+			push_warning("LastStar: entity culler has no terrain to sample")
 		return
 	var center := _grid_center
 	var players := get_tree().get_nodes_in_group("player") if get_tree() != null else []
@@ -230,17 +275,18 @@ func _bake_terrain() -> void:
 	_grid_ready = true
 
 
-## Snapshot the structural props as world-space AABBs.
+## Snapshot the structural props (plus streamed settlements/dungeons) as world-space AABBs.
 func _refresh_boxes() -> void:
-	if _props_root == null or not is_instance_valid(_props_root):
-		_boxes = PackedFloat32Array()
-		_box_count = 0
-		return
 	var found: Array[AABB] = []
-	var stack: Array[Node] = [_props_root]
-	# Capped: the worker's cost is linear in the number of boxes, and the props
-	# only ever hold a few dozen real structures. The walk is depth-first, so the
-	# cap keeps whole landmark clusters rather than a random subset.
+	var stack: Array[Node] = []
+	if _props_root != null and is_instance_valid(_props_root):
+		stack.append(_props_root)
+	var clean_extra: Array[Node3D] = []
+	for extra in _extra_occluder_roots:
+		if extra != null and is_instance_valid(extra) and not extra.is_queued_for_deletion():
+			clean_extra.append(extra)
+			stack.append(extra)
+	_extra_occluder_roots = clean_extra
 	while not stack.is_empty() and found.size() < MAX_BOXES:
 		var n: Node = stack.pop_back()
 		for child in n.get_children():
@@ -248,11 +294,8 @@ func _refresh_boxes() -> void:
 		if not (n is MeshInstance3D):
 			continue
 		var mi := n as MeshInstance3D
-		if mi.mesh == null:
+		if mi.mesh == null or not mi.visible:
 			continue
-		# Cloth is not a wall. A hanging bone-cloth banner is a thin plane with
-		# gaps around it, and treating it as an occluder would let a waypoint's
-		# own banner hide the statue it is tied to.
 		if mi.is_in_group("cloth_soft"):
 			continue
 		var box: AABB = mi.global_transform * mi.get_aabb()
@@ -277,7 +320,7 @@ func _refresh_boxes() -> void:
 	_box_count = keep
 
 
-## Hand the current question to a worker thread.
+## Hand the current question to a worker thread (or multi-core worker group).
 func _launch() -> void:
 	var cam: Camera3D = null
 	var vp := get_viewport()
@@ -304,6 +347,7 @@ func _launch() -> void:
 	side = side.normalized()
 
 	var live: Array[Node3D] = []
+	var live_ids := {}
 	var samples := PackedVector3Array()
 	var ranges := PackedInt32Array()
 	for node in _entities:
@@ -311,19 +355,24 @@ func _launch() -> void:
 			continue
 		if not node.is_inside_tree():
 			continue
-		var st: Dictionary = _states.get(node.get_instance_id(), {})
+		var nid := node.get_instance_id()
+		var st: Dictionary = _states.get(nid, {})
 		var half := float(st.get("half", 0.6))
 		var top := float(st.get("top", 1.3))
 		var pts := _sample_points(node.global_position, side, half, top)
 		ranges.append(samples.size())
 		samples.append_array(pts)
 		live.append(node)
+		live_ids[nid] = true
+	_entities = live
+	_entity_ids = live_ids
 	if live.is_empty() or samples.is_empty():
 		return
 	ranges.append(samples.size())
 
+	var count := live.size()
 	var results: Array = []
-	results.resize(live.size())
+	results.resize(count)
 	results.fill(1.0)
 
 	var snap := {
@@ -339,15 +388,22 @@ func _launch() -> void:
 		"far_cull": FAR_CULL,
 		"behind_cull": BEHIND_CULL,
 	}
-	_entities = live
 	_results = results
 	_task_count += 1
-	_task_id = WorkerThreadPool.add_task(
-		_run_probe.bind(snap, samples, ranges, results), false, "entity visibility probe")
+	if NativeBridge.is_available():
+		_task_id = WorkerThreadPool.add_task(
+			_run_probe_native.bind(snap, samples, ranges, results), false, "entity visibility probe")
+	else:
+		var workers := mini(count, maxi(1, OS.get_processor_count()))
+		var stride := maxi(1, ceili(float(count) / float(workers)))
+		var tasks := ceili(float(count) / float(stride))
+		_group_task_id = WorkerThreadPool.add_group_task(
+			_run_probe_slice.bind(snap, samples, ranges, results, stride, count),
+			tasks, -1, false, "entity path-trace group")
 
 
-## The worker. Touches no Node: everything it needs is in the arguments.
-func _run_probe(snap: Dictionary, samples: PackedVector3Array,
+## Native Rust multi-core worker task. Touches no Node.
+func _run_probe_native(snap: Dictionary, samples: PackedVector3Array,
 		ranges: PackedInt32Array, results: Array) -> void:
 	var count := ranges.size() - 1
 	if count <= 0:
@@ -372,31 +428,52 @@ func _run_probe(snap: Dictionary, samples: PackedVector3Array,
 			results[i] = 1.0 if native_res[i] != 0 else 0.0
 		_lock.unlock()
 		return
-	for i in range(count):
+	_run_probe_slice(0, snap, samples, ranges, results, count, count)
+
+
+## Pure GDScript slice worker scheduled across CPU cores via WorkerThreadPool.
+func _run_probe_slice(slice_idx: int, snap: Dictionary, samples: PackedVector3Array,
+		ranges: PackedInt32Array, results: Array, stride: int, total: int) -> void:
+	var start_i := slice_idx * stride
+	var end_i := mini(total, start_i + stride)
+	if start_i >= end_i:
+		return
+	var local_res := PackedFloat32Array()
+	local_res.resize(end_i - start_i)
+	for offset in range(end_i - start_i):
+		var i := start_i + offset
 		var first := ranges[i]
 		var last := ranges[i + 1]
 		if last <= first:
+			local_res[offset] = 1.0
 			continue
 		var pts: PackedVector3Array = samples.slice(first, last)
 		var centre := Vector3.ZERO
 		for p in pts:
 			centre += p
 		centre /= float(pts.size())
-		var seen := _visibility_of(snap, centre, pts)
-		_lock.lock()
-		results[i] = 1.0 if seen else 0.0
-		_lock.unlock()
+		local_res[offset] = 1.0 if _visibility_of(snap, centre, pts) else 0.0
+	_lock.lock()
+	for offset in range(end_i - start_i):
+		results[start_i + offset] = local_res[offset]
+	_lock.unlock()
 
 
 func _poll_task() -> void:
-	if _task_id < 0:
-		return
-	if not WorkerThreadPool.is_task_completed(_task_id):
-		return
-	WorkerThreadPool.wait_for_task_completion(_task_id)
-	_task_id = -1
-	_probe_count += 1
-	_apply()
+	if _task_id >= 0:
+		if not WorkerThreadPool.is_task_completed(_task_id):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task_id)
+		_task_id = -1
+		_probe_count += 1
+		_apply()
+	elif _group_task_id >= 0:
+		if not WorkerThreadPool.is_group_task_completed(_group_task_id):
+			return
+		WorkerThreadPool.wait_for_group_task_completion(_group_task_id)
+		_group_task_id = -1
+		_probe_count += 1
+		_apply()
 
 
 ## Apply the finished decisions on the main thread, with hysteresis.
@@ -449,16 +526,15 @@ func _apply_cull(node: Node3D, hidden: bool) -> void:
 	if node.has_method("set_view_culled"):
 		node.call("set_view_culled", hidden)
 		return
-	# Fallback for an entity that only has the generic Node3D visual: skip it in
-	# the renderer, and stop its per-frame script as well.
+	# Block entities & generic Node3D entities: suppress rendering AND idle ticking.
 	node.visible = not hidden
 	node.set_process(not hidden)
+	if not (node is CharacterBody3D):
+		node.set_physics_process(not hidden)
 
 
 ## Five points on the entity's own volume: low, middle and high on its vertical
-## axis, plus the two silhouettes across the view. Sizing these from the measured
-## AABB matters - a fixed "2 m above the origin" sample is clear air over a
-## knee-high slime, which would have made every slime permanently visible.
+## axis, plus the two silhouettes across the view.
 func _sample_points(centre: Vector3, side: Vector3,
 		half: float, top: float) -> PackedVector3Array:
 	var out := PackedVector3Array()
@@ -470,48 +546,42 @@ func _sample_points(centre: Vector3, side: Vector3,
 	return out
 
 
-## The actual visibility estimate. Pure function of the snapshot: no members, no
-## scene tree, safe from any thread.
+## Fast-math path-traced visibility estimate. Pure function of the snapshot: safe from any thread.
 static func _visibility_of(snap: Dictionary, centre: Vector3,
 		samples: PackedVector3Array) -> bool:
 	var viewer: Vector3 = snap["viewer"]
 	var forward: Vector3 = snap["forward"]
 	var to := centre - viewer
-	var dist := to.length()
-	if dist <= float(snap["near_hold"]):
+	var dist_sq := to.length_squared()
+	var near_hold := float(snap["near_hold"])
+	if dist_sq <= near_hold * near_hold:
 		return true
-	if dist > float(snap["far_cull"]):
+	var far_cull := float(snap["far_cull"])
+	if dist_sq > far_cull * far_cull:
 		return false
-	if dist > float(snap["behind_cull"]) and to.dot(forward) <= 0.0:
+	var behind_cull := float(snap["behind_cull"])
+	if dist_sq > behind_cull * behind_cull and to.dot(forward) <= 0.0:
 		return false
-	var direct := 0
 	var bounced := 0
-	for s in samples:
-		if _segment_clear(snap, viewer, s):
-			direct += 1
-			continue
-		for p in _aperture_points(viewer, s, forward):
-			if _segment_clear(snap, viewer, p) and _segment_clear(snap, p, s):
-				bounced += 1
-	if direct >= 1:
-		return true
-	return bounced >= APERTURE_MIN
-
-
-## Two-leg secondary paths through the segment midpoint: the path-traced part.
-## Offset perpendicular to the sight line, which is where a gap between pillars
-## or the open side of a shelter actually is.
-static func _aperture_points(viewer: Vector3, target: Vector3,
-		forward: Vector3) -> Array[Vector3]:
-	var out: Array[Vector3] = []
-	var mid := viewer.lerp(target, 0.5)
 	var side := forward.cross(Vector3.UP)
 	if side.length_squared() < 0.0001:
 		side = Vector3.RIGHT
 	side = side.normalized()
-	out.append(mid + side * APERTURE_OFFSET)
-	out.append(mid - side * APERTURE_OFFSET)
-	return out
+	for s in samples:
+		if _segment_clear(snap, viewer, s):
+			return true
+		var mid := (viewer + s) * 0.5
+		var p1 := mid + side * APERTURE_OFFSET
+		if _segment_clear(snap, viewer, p1) and _segment_clear(snap, p1, s):
+			bounced += 1
+			if bounced >= APERTURE_MIN:
+				return true
+		var p2 := mid - side * APERTURE_OFFSET
+		if _segment_clear(snap, viewer, p2) and _segment_clear(snap, p2, s):
+			bounced += 1
+			if bounced >= APERTURE_MIN:
+				return true
+	return false
 
 
 static func _segment_clear(snap: Dictionary, a: Vector3, b: Vector3) -> bool:
@@ -519,27 +589,38 @@ static func _segment_clear(snap: Dictionary, a: Vector3, b: Vector3) -> bool:
 		return false
 	var boxes: PackedFloat32Array = snap["boxes"]
 	var n: int = snap["box_count"]
+	if n <= 0:
+		return true
+	var d := b - a
+	var inv_dx := 1.0 / d.x if absf(d.x) >= 0.0001 else (1e6 if d.x >= 0.0 else -1e6)
+	var inv_dy := 1.0 / d.y if absf(d.y) >= 0.0001 else (1e6 if d.y >= 0.0 else -1e6)
+	var inv_dz := 1.0 / d.z if absf(d.z) >= 0.0001 else (1e6 if d.z >= 0.0 else -1e6)
+	var rlo := Vector3(minf(a.x, b.x), minf(a.y, b.y), minf(a.z, b.z))
+	var rhi := Vector3(maxf(a.x, b.x), maxf(a.y, b.y), maxf(a.z, b.z))
 	for i in range(n):
 		var o := i * 6
-		var lo := Vector3(boxes[o], boxes[o + 1], boxes[o + 2])
-		var hi := Vector3(boxes[o + 3], boxes[o + 4], boxes[o + 5])
-		if not _segment_hits_box(a, b, lo, hi):
+		var lx := boxes[o]
+		var ly := boxes[o + 1]
+		var lz := boxes[o + 2]
+		var hx := boxes[o + 3]
+		var hy := boxes[o + 4]
+		var hz := boxes[o + 5]
+		if rhi.x < lx or rlo.x > hx or rhi.z < lz or rlo.z > hz or rhi.y < ly or rlo.y > hy:
 			continue
-		# A box that contains the *target* is the entity's own surroundings, not
-		# an occluder between the viewer and it - a sigil that landed inside a
-		# crystal cluster's AABB would otherwise be hidden by the cluster it is
-		# standing in. The viewer's end is deliberately not exempt: a camera that
-		# clipped inside a pillar is looking at the inside of the pillar, and
-		# exempting it would let that pillar stop occluding anything at all.
-		if _point_in_box(b, lo, hi):
+		var tx0 := (lx - a.x) * inv_dx
+		var tx1 := (hx - a.x) * inv_dx
+		var ty0 := (ly - a.y) * inv_dy
+		var ty1 := (hy - a.y) * inv_dy
+		var tz0 := (lz - a.z) * inv_dz
+		var tz1 := (hz - a.z) * inv_dz
+		var tmin := maxf(0.02, maxf(minf(tx0, tx1), maxf(minf(ty0, ty1), minf(tz0, tz1))))
+		var tmax := minf(0.98, minf(maxf(tx0, tx1), minf(maxf(ty0, ty1), maxf(tz0, tz1))))
+		if tmin > tmax:
+			continue
+		if b.x >= lx and b.y >= ly and b.z >= lz and b.x <= hx and b.y <= hy and b.z <= hz:
 			continue
 		return false
 	return true
-
-
-static func _point_in_box(p: Vector3, lo: Vector3, hi: Vector3) -> bool:
-	return p.x >= lo.x and p.y >= lo.y and p.z >= lo.z \
-		and p.x <= hi.x and p.y <= hi.y and p.z <= hi.z
 
 
 static func _terrain_blocks(snap: Dictionary, a: Vector3, b: Vector3) -> bool:
@@ -551,23 +632,30 @@ static func _terrain_blocks(snap: Dictionary, a: Vector3, b: Vector3) -> bool:
 		return false
 	var step: float = snap["grid_step"]
 	var center: Vector2 = snap["grid_center"]
-	# Derive the origin from the grid that was actually handed over, not from
-	# GRID_EXTENT: the self-test bakes a smaller grid, and an origin that trusts
-	# the constant samples the wrong place and reports the ridge as clear.
 	var half := step * float(n - 1) * 0.5
 	var origin_x: float = center.x - half
 	var origin_z: float = center.y - half
 	var seg := b - a
-	var dist := seg.length()
-	if dist < 0.5:
+	var dist_sq := seg.length_squared()
+	if dist_sq < 0.25:
 		return false
-	var steps := clampi(int(dist / TERRAIN_STEP) + 2, 3, 96)
-	for i in range(1, steps):
-		var t := float(i) / float(steps)
+	var dist := sqrt(dist_sq)
+	var coarse_steps := clampi(int(dist / (TERRAIN_STEP * 3.0)) + 2, 3, 36)
+	var inv_coarse := 1.0 / float(coarse_steps)
+	var inv_fine := inv_coarse / 3.0
+	for i in range(1, coarse_steps):
+		var t := float(i) * inv_coarse
 		var p := a + seg * t
 		var ground := _grid_height(heights, n, step, origin_x, origin_z, p.x, p.z)
 		if ground > p.y + TERRAIN_MARGIN:
 			return true
+		if ground > p.y - 2.5:
+			var t_prev := float(i - 1) * inv_coarse
+			for sub in range(1, 3):
+				var ts := t_prev + float(sub) * inv_fine
+				var ps := a + seg * ts
+				if _grid_height(heights, n, step, origin_x, origin_z, ps.x, ps.z) > ps.y + TERRAIN_MARGIN:
+					return true
 	return false
 
 
@@ -593,42 +681,21 @@ static func _grid_height(heights: PackedFloat32Array, n: int, step: float,
 	return top + (bottom - top) * tz
 
 
-## Segment/AABB intersection by the slab method, in the segment's own parameter
-## space. Deliberately branchy instead of dividing by zero: a ray exactly
-## parallel to a face is a real case here (sight lines along a row of pillars).
 static func _segment_hits_box(a: Vector3, b: Vector3,
 		lo: Vector3, hi: Vector3) -> bool:
 	var d := b - a
-	var t0 := 0.02
-	var t1 := 0.98
-	for axis in range(3):
-		var p := _axis(a, axis)
-		var dd := _axis(d, axis)
-		var l := _axis(lo, axis)
-		var h := _axis(hi, axis)
-		if absf(dd) < 0.0001:
-			if p < l or p > h:
-				return false
-			continue
-		var ta := (l - p) / dd
-		var tb := (h - p) / dd
-		if ta > tb:
-			var swap := ta
-			ta = tb
-			tb = swap
-		t0 = maxf(t0, ta)
-		t1 = minf(t1, tb)
-		if t0 > t1:
-			return false
-	return true
-
-
-static func _axis(v: Vector3, i: int) -> float:
-	if i == 0:
-		return v.x
-	if i == 1:
-		return v.y
-	return v.z
+	var inv_dx := 1.0 / d.x if absf(d.x) >= 0.0001 else (1e6 if d.x >= 0.0 else -1e6)
+	var inv_dy := 1.0 / d.y if absf(d.y) >= 0.0001 else (1e6 if d.y >= 0.0 else -1e6)
+	var inv_dz := 1.0 / d.z if absf(d.z) >= 0.0001 else (1e6 if d.z >= 0.0 else -1e6)
+	var tx0 := (lo.x - a.x) * inv_dx
+	var tx1 := (hi.x - a.x) * inv_dx
+	var ty0 := (lo.y - a.y) * inv_dy
+	var ty1 := (hi.y - a.y) * inv_dy
+	var tz0 := (lo.z - a.z) * inv_dz
+	var tz1 := (hi.z - a.z) * inv_dz
+	var t0 := maxf(0.02, maxf(minf(tx0, tx1), maxf(minf(ty0, ty1), minf(tz0, tz1))))
+	var t1 := minf(0.98, minf(maxf(tx0, tx1), minf(maxf(ty0, ty1), maxf(tz0, tz1))))
+	return t0 <= t1
 
 
 ## Local visual extent of an entity: (half width across the view, height). Taken
@@ -691,7 +758,10 @@ func stats() -> Dictionary:
 			live_visible += 1
 		if not node.has_method("is_view_culled"):
 			if bool(st["hidden"]):
-				render_skipped += 1
+				if _visual_suppressed(node):
+					render_skipped += 1
+				if not node.is_processing():
+					tick_reduced += 1
 			continue
 		checked += 1
 		if bool(node.call("is_view_culled")) != bool(st["hidden"]):

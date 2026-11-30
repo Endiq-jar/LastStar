@@ -5,9 +5,10 @@ extends RefCounted
 ##
 ## Character geometry is generated in code; reward swords use a credited texture.
 
-const TOON_SHADER := preload("res://shaders/character/anime_toon.gdshader")
-const OUTLINE_SHADER := preload("res://shaders/character/outline.gdshader")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 const BoneCloth := preload("res://scripts/bone_cloth.gd")
+
+static var _reward_mats: Dictionary = {}
 
 ## Sun-bleached linen. Every piece of cloth in the world is tinted towards this
 ## colour, so the character's cape and hem read as cut from the same bolt as the
@@ -16,38 +17,12 @@ const BONE_LINEN := Color(0.78, 0.75, 0.66)
 
 
 static func _toon(color: Color, rim: float = 0.35) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = TOON_SHADER
-	m.set_shader_parameter("albedo_color", color)
-	m.set_shader_parameter("shadow_tint", Color(0.46, 0.48, 0.70))
-	# Cool, not white. A warm white rim on near-black cloth is a 1.0-value line on
-	# a 0.13-value surface - it reads as a pale streak stuck to her shoulder, which
-	# is exactly what it looked like on the first front-on portrait. A sky-tinted
-	# rim reads as reflected environment light and still separates the silhouette.
-	m.set_shader_parameter("rim_color", Color(0.66, 0.75, 1.0))
-	# Rim and spec used to run at 0.7-0.8 strength with a 0.45 spec energy; on a
-	# build made mostly of spheres every one of them picked up a broad highlight
-	# plus a full rim ring, and the accumulated radiance washed the character out
-	# to a white blob. The shader clamps these now, and the values fed in are
-	# deliberately restrained.
-	m.set_shader_parameter("rim_strength", minf(rim, 0.30))
-	m.set_shader_parameter("diffuse_energy", 1.0)
-	# Deliberately left at 0. Setting render_priority on an opaque material takes it
-	# out of the opaque queue and sorts it with the transparent pass, and on the
-	# Compatibility renderer that made the whole upper body stop rasterising while
-	# its meshes still reported visible with correct bounds. Grass is cleared around
-	# the character in the grass shader instead; that is the correct place for it.
-	return m
+	return BATCHER.shared_toon_material("cb", color, rim)
 
 
 static func _glow(color: Color, energy: float = 1.5) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.emission_enabled = true
-	m.emission = color
-	m.emission_energy_multiplier = energy
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return m
+	var key := "cb_glow:%.3f:%.3f:%.3f:%.2f" % [color.r, color.g, color.b, energy]
+	return BATCHER.shared_unshaded_material(key, color, energy, false, false)
 
 
 ## Decorative layers sit a few millimetres off the body, so at the shadow map's
@@ -85,6 +60,7 @@ static func _add(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, node_n
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = pos
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	if node_name != "":
 		mi.name = node_name
 	parent.add_child(mi)
@@ -96,13 +72,12 @@ static func _add(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, node_n
 ## sane on mobile.
 static func _outlined(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, width: float = 0.012) -> MeshInstance3D:
 	var mi := _add(parent, mesh, mat, pos)
-	var om := ShaderMaterial.new()
-	om.shader = OUTLINE_SHADER
-	om.set_shader_parameter("outline_width", width)
-	om.set_shader_parameter("outline_color", Color(0.13, 0.11, 0.18, 1.0))
+	var om := BATCHER.shared_outline_material(width, Color(0.13, 0.11, 0.18, 1.0))
 	var shell := MeshInstance3D.new()
 	shell.mesh = mesh
 	shell.material_override = om
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shell.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	shell.name = "OutlineShell"
 	mi.add_child(shell)
 	return mi
@@ -499,10 +474,13 @@ static func _build_reward_sword(anchor: Node3D, id: String) -> void:
 		return
 	var shape: int = index % 10
 	var palette: int = index / 10
-	var metal := StandardMaterial3D.new()
-	metal.albedo_texture = preload("res://assets/weapons/kickin_weapon_texture.png")
-	metal.albedo_color = catalog.COLORS[palette]
-	metal.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	if not _reward_mats.has(palette):
+		var rm := StandardMaterial3D.new()
+		rm.albedo_texture = preload("res://assets/weapons/kickin_weapon_texture.png")
+		rm.albedo_color = catalog.COLORS[palette]
+		rm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		_reward_mats[palette] = rm
+	var metal: StandardMaterial3D = _reward_mats[palette]
 	var trim := _toon(catalog.COLORS[palette].lerp(Color(0.86, 0.65, 0.26), 0.55))
 	var leather := _toon(Color(0.22, 0.13, 0.08))
 	var shaft := CylinderMesh.new()

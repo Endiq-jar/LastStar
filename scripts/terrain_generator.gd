@@ -30,6 +30,7 @@ extends Node3D
 const BIOMES := preload("res://scripts/biome_regions.gd")
 const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 const SETTLEMENTS := preload("res://scripts/settlement_data.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 const VILLAGE_FLAT_HALF_SIZE := SETTLEMENTS.PAVING_HALF_SIZE + SETTLEMENTS.FLAT_MARGIN
 const VILLAGE_BLEND_HALF_SIZE := VILLAGE_FLAT_HALF_SIZE + SETTLEMENTS.TERRAIN_BLEND_WIDTH
 const VILLAGE_INDEX_CELL := 256.0
@@ -115,7 +116,7 @@ var _collide_at := Vector2(1e9, 1e9)
 var _collide_faces := PackedVector3Array()
 var _collide_pts := PackedVector3Array()
 var _near_pts := PackedVector3Array()
-var _st := SurfaceTool.new()
+var _buf := BATCHER.ImmediateBuffer.new()
 var _player: Node3D
 ## Timing of the latest main-thread chunk build, exposed to the debug overlay.
 var last_chunk_ms := 0.0
@@ -524,36 +525,35 @@ func _build_near(key: Vector2i) -> void:
 			_near_pts[gz * (NEAR_QUADS + 1) + gx] = _surface_point(x0 + gx * step, z0 + gz * step)
 	var near_mesh: Mesh = NativeBridge.build_terrain_array_mesh(_near_pts, NEAR_QUADS, 6.0)
 	if near_mesh == null:
-		_st.clear()
-		_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var row := NEAR_QUADS + 1
+		_buf.begin(true, true, false, row * row + NEAR_QUADS * 16, NEAR_QUADS * NEAR_QUADS * 6 + NEAR_QUADS * 24)
+		for gz in range(row):
+			for gx in range(row):
+				var vp := _near_pts[gz * row + gx]
+				_buf.push_vertex(vp, Vector3.UP, Vector2(vp.x, vp.z) * 0.02)
 		for gz in range(NEAR_QUADS):
 			for gx in range(NEAR_QUADS):
-				var p00 := _near_pts[gz * row + gx]
-				var p10 := _near_pts[gz * row + gx + 1]
-				var p01 := _near_pts[(gz + 1) * row + gx]
-				var p11 := _near_pts[(gz + 1) * row + gx + 1]
-				# Counter-clockwise winding from above matches surface_height_at.
-				for v in [p00, p10, p01, p10, p11, p01]:
-					_st.set_uv(Vector2(v.x, v.z) * 0.02)
-					_st.add_vertex(v)
-		# Skirts: a wall dropping 6 m from each edge, so the 4 m near mesh and the
-		# 32 m mid mesh cannot show a sliver of sky at the seam between them.
-		_add_skirts(_st, _near_pts, row, x0, z0, step)
-		_st.generate_normals()
-		near_mesh = _st.commit()
+				var i00 := gz * row + gx
+				var i10 := i00 + 1
+				var i01 := i00 + row
+				var i11 := i01 + 1
+				_buf.add_quad_indices(i00, i10, i01, i11)
+		_add_skirts(_buf, _near_pts, row)
+		_buf.generate_smooth_normals(true)
+		near_mesh = _buf.commit()
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Near_%d_%d" % [key.x, key.y]
 	mi.mesh = near_mesh
 	mi.material_override = _material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(mi)
 	_near[key] = mi
 
 
 ## Four walls, one per edge, hanging below the tile.
-func _add_skirts(st: SurfaceTool, pts: PackedVector3Array, row: int, x0: float, z0: float, step: float) -> void:
+func _add_skirts(buf: BATCHER.ImmediateBuffer, pts: PackedVector3Array, row: int) -> void:
 	const DROP := 6.0
 	for side in range(4):
 		for i in range(NEAR_QUADS):
@@ -573,9 +573,12 @@ func _add_skirts(st: SurfaceTool, pts: PackedVector3Array, row: int, x0: float, 
 					a = pts[i * row + row - 1]
 					b = pts[(i + 1) * row + row - 1]
 			var down := Vector3(0.0, -DROP, 0.0)
-			for v in [a, b, b + down, a, b + down, a + down]:
-				st.set_uv(Vector2(v.x, v.z) * 0.02)
-				st.add_vertex(v)
+			var ad := a + down
+			var bd := b + down
+			var n := (a - bd).cross(a - b)
+			var nl := n.length_squared()
+			n = (n / sqrt(nl)) if nl > 1e-10 else Vector3.FORWARD
+			buf.add_quad_indexed(a, b, bd, ad, n, Vector2(a.x, a.z) * 0.02, Vector2(b.x, b.z) * 0.02, Vector2(bd.x, bd.z) * 0.02, Vector2(ad.x, ad.z) * 0.02)
 
 
 # Neighbouring quads share their corner positions. Sample each grid point once
@@ -603,10 +606,13 @@ func _build_mid(key: Vector2i) -> void:
 	var wlo := Vector2(float(_near_center.x) * NEAR_TILE - half, float(_near_center.y) * NEAR_TILE - half)
 	var whi := wlo + Vector2(half * 2.0, half * 2.0)
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var points := _sample_grid(Vector2(x0, z0), step, MID_QUADS, true)
 	var row := MID_QUADS + 1
+	_buf.begin(true, true, false, row * row, MID_QUADS * MID_QUADS * 6)
+	for gz in range(row):
+		for gx in range(row):
+			var vp := points[gz * row + gx]
+			_buf.push_vertex(vp, Vector3.UP, Vector2(vp.x, vp.z) * 0.02)
 	var quads := 0
 	for gz in range(MID_QUADS):
 		for gx in range(MID_QUADS):
@@ -614,22 +620,21 @@ func _build_mid(key: Vector2i) -> void:
 			var cz := z0 + (gz + 0.5) * step
 			if cx > wlo.x and cx < whi.x and cz > wlo.y and cz < whi.y:
 				continue
-			var p00 := points[gz * row + gx]
-			var p10 := points[gz * row + gx + 1]
-			var p01 := points[(gz + 1) * row + gx]
-			var p11 := points[(gz + 1) * row + gx + 1]
-			for v in [p00, p10, p01, p10, p11, p01]:
-				st.set_uv(Vector2(v.x, v.z) * 0.02)
-				st.add_vertex(v)
+			var i00 := gz * row + gx
+			var i10 := i00 + 1
+			var i01 := i00 + row
+			var i11 := i01 + 1
+			_buf.add_quad_indices(i00, i10, i01, i11)
 			quads += 1
 	if quads == 0:
 		return
-	st.generate_normals()
+	_buf.generate_smooth_normals(false)
 	var mi := MeshInstance3D.new()
 	mi.name = "Mid_%d_%d" % [key.x, key.y]
-	mi.mesh = st.commit()
+	mi.mesh = _buf.commit()
 	mi.material_override = _material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(mi)
 	_mid[key] = mi
 
@@ -637,26 +642,28 @@ func _build_mid(key: Vector2i) -> void:
 ## One static shell over the whole map. Coarse enough to be a rounding error in
 ## the triangle budget and always behind everything the streamed layers draw.
 func _build_far_shell() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var half := FAR_CELL * float(FAR_CELLS) * 0.5
 	var points := _sample_grid(Vector2(-half, -half), FAR_CELL, FAR_CELLS, false, FAR_SINK)
 	var row := FAR_CELLS + 1
+	_buf.begin(true, true, false, row * row, FAR_CELLS * FAR_CELLS * 6)
+	for gz in range(row):
+		for gx in range(row):
+			var vp := points[gz * row + gx]
+			_buf.push_vertex(vp, Vector3.UP, Vector2(vp.x, vp.z) * 0.02)
 	for gz in range(FAR_CELLS):
 		for gx in range(FAR_CELLS):
-			var p00 := points[gz * row + gx]
-			var p10 := points[gz * row + gx + 1]
-			var p01 := points[(gz + 1) * row + gx]
-			var p11 := points[(gz + 1) * row + gx + 1]
-			for v in [p00, p10, p01, p10, p11, p01]:
-				st.set_uv(Vector2(v.x, v.z) * 0.02)
-				st.add_vertex(v)
-	st.generate_normals()
+			var i00 := gz * row + gx
+			var i10 := i00 + 1
+			var i01 := i00 + row
+			var i11 := i01 + 1
+			_buf.add_quad_indices(i00, i10, i01, i11)
+	_buf.generate_smooth_normals(false)
 	_far = MeshInstance3D.new()
 	_far.name = "FarShell"
-	_far.mesh = st.commit()
+	_far.mesh = _buf.commit()
 	_far.material_override = _material
 	_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(_far)
 
 

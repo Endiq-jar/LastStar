@@ -2,47 +2,40 @@ extends Node3D
 ## A physical stall streamed with each settlement. Geometry is shared across
 ## stalls; the counter collision and interaction are independent of the art.
 const SHOPS := preload("res://scripts/settlement_shops.gd")
+const BATCHER := preload("res://scripts/performance/immediate_batcher.gd")
 var site_id := ""
 static var _stall_mesh: ArrayMesh
 static var _wood: StandardMaterial3D
 static var _cloth: StandardMaterial3D
 
 
-static func _add_box(tool: SurfaceTool, size: Vector3, at: Vector3) -> void:
-	var box := BoxMesh.new()
-	box.size = size
-	tool.append_from(box, 0, Transform3D(Basis.IDENTITY, at))
-
-
 static func _build_mesh() -> void:
-	if _stall_mesh != null: return
-	var wood := SurfaceTool.new()
-	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_box(wood, Vector3(3.2, 0.18, 1.5), Vector3(0, 1.0, 0))
-	_add_box(wood, Vector3(3.0, 0.65, 0.28), Vector3(0, 0.48, 0.55))
+	if _stall_mesh != null:
+		return
+	var wood := BATCHER.ImmediateBuffer.new()
+	wood.begin(true, true, false, 168, 252)
+	wood.add_box(Vector3(0, 1.0, 0), Vector3(3.2, 0.18, 1.5))
+	wood.add_box(Vector3(0, 0.48, 0.55), Vector3(3.0, 0.65, 0.28))
 	# A low-poly shopkeeper stands behind the counter as part of the same
 	# two shared batches, rather than adding an always-running NPC process.
-	_add_box(wood, Vector3(0.38, 0.42, 0.34), Vector3(0, 1.84, 0.88))
+	wood.add_box(Vector3(0, 1.84, 0.88), Vector3(0.38, 0.42, 0.34))
 	for x in [-1.4, 1.4]:
-		for z in [-0.55, 0.55]: _add_box(wood, Vector3(0.14, 2.35, 0.14), Vector3(x, 1.175, z))
-	var cloth := SurfaceTool.new()
-	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_box(cloth, Vector3(0.48, 0.85, 0.34), Vector3(0, 1.22, 0.88))
-	_add_box(cloth, Vector3(3.45, 0.16, 1.95), Vector3(0, 2.4, 0))
-	_add_box(cloth, Vector3(3.45, 0.32, 0.12), Vector3(0, 2.19, -0.93))
-	_stall_mesh = ArrayMesh.new()
-	wood.commit(_stall_mesh)
+		for z in [-0.55, 0.55]:
+			wood.add_box(Vector3(x, 1.175, z), Vector3(0.14, 2.35, 0.14))
+	var cloth := BATCHER.ImmediateBuffer.new()
+	cloth.begin(true, true, false, 72, 108)
+	cloth.add_box(Vector3(0, 1.22, 0.88), Vector3(0.48, 0.85, 0.34))
+	cloth.add_box(Vector3(0, 2.4, 0), Vector3(3.45, 0.16, 1.95))
+	cloth.add_box(Vector3(0, 2.19, -0.93), Vector3(3.45, 0.32, 0.12))
+	_stall_mesh = wood.commit()
 	cloth.commit(_stall_mesh)
-	_wood = StandardMaterial3D.new()
-	_wood.albedo_color = Color(0.38, 0.23, 0.14)
-	_wood.roughness = 0.9
-	_cloth = StandardMaterial3D.new()
-	_cloth.albedo_color = Color(0.68, 0.28, 0.24)
-	_cloth.roughness = 0.9
+	_wood = BATCHER.shared_standard_material("shop_wood", Color(0.38, 0.23, 0.14), 0.9)
+	_cloth = BATCHER.shared_standard_material("shop_cloth", Color(0.68, 0.28, 0.24), 0.9)
 
 
 func _ready() -> void:
 	add_to_group("story_interaction")
+	add_to_group("block_entity")
 	_build_mesh()
 	var visual := MeshInstance3D.new()
 	visual.name = "MarketStall"
@@ -50,6 +43,7 @@ func _ready() -> void:
 	visual.set_surface_override_material(0, _wood)
 	visual.set_surface_override_material(1, _cloth)
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	visual.visibility_range_end = 100.0
 	add_child(visual)
 	var body := StaticBody3D.new()
@@ -70,21 +64,26 @@ func _ready() -> void:
 	label.font_size = 40
 	label.pixel_size = 0.004
 	label.outline_size = 6
-	label.visibility_range_end = 35.0
+	label.visibility_range_end = 22.0
+	label.visibility_range_end_margin = 3.0
 	add_child(label)
 
 
 func interaction_for(actor: Node3D) -> Dictionary:
-	if not is_instance_valid(actor) or SHOPS.by_id(site_id).is_empty(): return {}
-	var distance := actor.global_position.distance_to(global_position)
-	if distance > 4.0: return {}
-	return {"name": "Shop · " + str(SHOPS.by_id(site_id)["name"]), "distance": distance}
+	if not is_instance_valid(actor) or SHOPS.by_id(site_id).is_empty():
+		return {}
+	var dsq := actor.global_position.distance_squared_to(global_position)
+	if dsq > 16.0:
+		return {}
+	return {"name": "Shop · " + str(SHOPS.by_id(site_id)["name"]), "distance": sqrt(dsq)}
 
 
 func try_interact(actor: Node3D) -> bool:
-	if Game.is_paused or Game.has_won or interaction_for(actor).is_empty(): return false
+	if Game.is_paused or Game.has_won or interaction_for(actor).is_empty():
+		return false
 	var world := actor.get_parent()
 	var menu := world.get_node_or_null("HUD/Root/AdventureMenu") if world != null else null
-	if menu == null or not menu.has_method("open_settlement_shop"): return false
+	if menu == null or not menu.has_method("open_settlement_shop"):
+		return false
 	menu.call("open_settlement_shop", site_id)
 	return true
