@@ -5511,6 +5511,45 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 			Input.mouse_mode = prev_mouse
 	_log("INFO" if npc_ai_ok else "FAIL", "NPC AI human chat, input/send & [a-z0-9-!&] filter=%s" % str(npc_ai_ok))
 
+	# 7. Network / Wi-Fi connectivity gate (pause + dialog + retry to resume)
+	var net_script: GDScript = load("res://scripts/network_gate.gd")
+	var net_ip_ok: bool = not bool(net_script.call("is_valid_network_ip", "127.0.0.1")) \
+		and not bool(net_script.call("is_valid_network_ip", "::1")) \
+		and not bool(net_script.call("is_valid_network_ip", "0.0.0.0")) \
+		and not bool(net_script.call("is_valid_network_ip", "169.254.12.34")) \
+		and not bool(net_script.call("is_valid_network_ip", "fe80::1%eth0")) \
+		and bool(net_script.call("is_valid_network_ip", "192.168.1.42")) \
+		and bool(net_script.call("is_valid_network_ip", "10.0.0.8"))
+	var net_ok: bool = net_ip_ok
+	var gate: CanvasLayer = Game.network_gate()
+	if gate != null:
+		var prev_net_mouse := Input.mouse_mode
+		var prev_net_paused := Game.is_paused
+		var prev_tree_paused := get_tree().paused
+		gate.call("set_test_network_override", 0)
+		gate.call("check_network_now", false)
+		await get_tree().process_frame
+		var title_lbl := gate.find_child("TitleLabel", true, false) as Label
+		var msg_lbl := gate.find_child("MessageLabel", true, false) as Label
+		var retry_btn := gate.find_child("RetryButton", true, false) as Button
+		net_ok = net_ok and gate.visible and get_tree().paused and Game.is_paused
+		net_ok = net_ok and title_lbl != null and title_lbl.text == "No network Found"
+		net_ok = net_ok and msg_lbl != null and msg_lbl.text == "Please Enable Internet/wi-fi to continue"
+		net_ok = net_ok and retry_btn != null and retry_btn.text == "Retry"
+		if retry_btn != null:
+			retry_btn.pressed.emit()
+			await get_tree().process_frame
+			net_ok = net_ok and gate.visible and get_tree().paused and Game.is_paused
+			gate.call("set_test_network_override", 1)
+			retry_btn.pressed.emit()
+			await get_tree().process_frame
+			net_ok = net_ok and not gate.visible and get_tree().paused == prev_tree_paused and Game.is_paused == prev_net_paused
+		gate.call("set_test_network_override", -1)
+		Input.mouse_mode = prev_net_mouse
+	else:
+		net_ok = false
+	_log("INFO" if net_ok else "FAIL", "Network/Wi-Fi gate pause & Retry resume=%s" % str(net_ok))
+
 	# Restore clean baseline probe state
 	Game.starlight = saved_starlight
 	Game.wander.levels = saved_levels

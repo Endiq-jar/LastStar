@@ -188,6 +188,7 @@ const RESIDENT_EXPEDITIONS := preload("res://scripts/resident_expeditions.gd")
 const OPTIONAL_DUNGEONS := preload("res://scripts/optional_dungeons.gd")
 const COMPANIONS := preload("res://scripts/companion_catalog.gd")
 const SIDE_QUESTS := preload("res://scripts/side_quest_catalog.gd")
+const NetworkGateScript := preload("res://scripts/network_gate.gd")
 const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -516,6 +517,10 @@ const BACKPACK_BONUS := [0, 5, 10]
 const BACKPACK_PRICES := [0, 100, 250]
 var owned_backpacks: Array[int] = [0]
 var equipped_backpack := 0
+var _network_gate: CanvasLayer
+var _net_prev_paused := false
+var _net_prev_tree_paused := false
+var _net_prev_mouse_mode := Input.MOUSE_MODE_VISIBLE
 
 
 func _ready() -> void:
@@ -523,8 +528,50 @@ func _ready() -> void:
 	load_quality()
 	_setup_game_controls()
 	_setup_settings()
+	_setup_network_gate()
 	reset_run()
 	load_collection()
+
+
+func _setup_network_gate() -> void:
+	_network_gate = NetworkGateScript.new()
+	_network_gate.connect("network_blocked", _on_network_blocked)
+	_network_gate.connect("network_resumed", _on_network_resumed)
+	add_child(_network_gate)
+
+
+func network_gate() -> CanvasLayer:
+	return _network_gate
+
+
+func check_network_now() -> void:
+	if _network_gate != null:
+		_network_gate.call("check_network_now", false)
+
+
+func _on_network_blocked() -> void:
+	_net_prev_paused = is_paused
+	_net_prev_tree_paused = get_tree().paused
+	var scene := get_tree().current_scene
+	if scene != null and scene.scene_file_path == MENU_PATH:
+		_net_prev_mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		_net_prev_mouse_mode = Input.mouse_mode
+	is_paused = true
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _on_network_resumed() -> void:
+	is_paused = _net_prev_paused
+	get_tree().paused = _net_prev_tree_paused
+	var scene := get_tree().current_scene
+	if scene != null and scene.scene_file_path == MENU_PATH:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		Input.mouse_mode = _net_prev_mouse_mode
+	touch_move = Vector2.ZERO
+	touch_active = false
 
 
 func reset_run() -> void:
@@ -815,6 +862,14 @@ func _refresh_quest() -> void:
 
 
 func set_paused(paused: bool) -> void:
+	if _network_gate != null and bool(_network_gate.call("is_blocking")):
+		_net_prev_paused = paused
+		_net_prev_tree_paused = paused
+		_net_prev_mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
+		is_paused = true
+		get_tree().paused = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
 	is_paused = paused
 	get_tree().paused = paused
 	if paused:
@@ -827,10 +882,17 @@ func start_game() -> void:
 	reset_run()
 	load_collection()
 	pending_unpause = true
+	check_network_now()
 	get_tree().change_scene_to_file(WORLD_PATH)
 
 
 func quit_to_menu() -> void:
+	if _network_gate != null and bool(_network_gate.call("is_blocking")):
+		_net_prev_paused = false
+		_net_prev_tree_paused = false
+		_net_prev_mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_tree().change_scene_to_file(MENU_PATH)
+		return
 	get_tree().paused = false
 	is_paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

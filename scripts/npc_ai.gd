@@ -230,6 +230,8 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		_pending_disable_thinking = false
 		_send_gemini_request(api_key)
 		return
+	if result != HTTPRequest.RESULT_SUCCESS and is_inside_tree():
+		Game.check_network_now()
 	_finish_with_fallback()
 
 
