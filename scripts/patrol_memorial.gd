@@ -16,6 +16,16 @@ func _ready() -> void:
 	stone.material_override = material
 	stone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(stone)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.85, 1.15, 0.40)
+	col.shape = box
+	col.position.y = 0.575
+	body.add_child(col)
+	add_child(body)
 	_label = Label3D.new()
 	_label.text = "F / Talk · Read the patrol memorial" if int(Game.guard_story.get("ilyra_arc_stage", 0)) == 1 else "F / Talk · Read the patrol names"
 	_label.position.y = 1.65

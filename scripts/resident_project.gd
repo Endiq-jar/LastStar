@@ -80,6 +80,16 @@ func _ready() -> void:
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.visibility_range_end = 70.0
 	add_child(visual)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.65, 1.0, 0.72)
+	col.shape = box
+	col.position.y = 0.5
+	body.add_child(col)
+	add_child(body)
 	var label := Label3D.new()
 	label.text = "F / Talk · " + str(Game.RESIDENT_SIDE_STORIES.get_story(site_id, 11)["title"])
 	label.position.y = 1.6

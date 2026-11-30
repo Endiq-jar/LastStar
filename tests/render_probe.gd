@@ -3912,6 +3912,8 @@ func _run() -> void:
 	# further out than that has bare terrain in the foreground - which is why
 	# every beauty frame so far showed a smooth green slope with no grass on it,
 	# while the gameplay frame was full of it.
+	_check_physics_water_and_perf(world)
+
 	var eye := Vector3(-34.0, 0.0, -30.0)
 	var terrain_node_2 := world.get_node_or_null("Terrain")
 	if terrain_node_2 != null and terrain_node_2.has_method("get_height_at"):
@@ -4564,6 +4566,104 @@ func _check_world_scale(world: Node) -> void:
 		var span := (surface.mesh as PlaneMesh).size.x
 		_log("INFO" if span >= 4000.0 else "FAIL",
 			"WATER surface spans %.0f m at y=%.2f" % [span, surface.position.y])
+
+
+func _check_physics_water_and_perf(world: Node) -> void:
+	if world == null:
+		return
+	var terrain := world.get_node_or_null("Terrain")
+	var player := world.get_node_or_null("Player") as CharacterBody3D
+	var sp: PhysicsDirectSpaceState3D = world.get_world_3d().direct_space_state
+	var ground_sync_ok := terrain != null and sp != null
+	if ground_sync_ok:
+		var max_err := 0.0
+		for pt in [Vector2(0.0, 6.0), Vector2(18.0, 0.0), Vector2(36.0, 18.0), Vector2(-38.0, 24.0), Vector2(52.0, -40.0)]:
+			var surf_y := float(terrain.call("surface_height_at", pt.x, pt.y))
+			var hit: Dictionary = sp.intersect_ray(PhysicsRayQueryParameters3D.create(
+				Vector3(pt.x, surf_y + 20.0, pt.y), Vector3(pt.x, surf_y - 20.0, pt.y), 1))
+			if hit.is_empty():
+				ground_sync_ok = false
+			else:
+				max_err = maxf(max_err, absf((hit["position"] as Vector3).y - surf_y))
+		ground_sync_ok = ground_sync_ok and max_err < 0.08
+		_log("INFO" if ground_sync_ok else "FAIL",
+			"COLLIDE_SYNC max_raycast_delta=%.4f m" % max_err)
+	else:
+		_log("FAIL", "COLLIDE_SYNC terrain or physics space missing")
+
+	var player_ok := player != null and player.floor_max_angle >= deg_to_rad(60.0) and player.floor_snap_length >= 0.40
+	if player != null and terrain != null:
+		var saved_pos := player.global_position
+		var saved_vel := player.velocity
+		player.global_position = Vector3(saved_pos.x, 502.0, saved_pos.z)
+		player.call("_guard_world_bounds")
+		var hollow_ok := player.global_position.y >= 499.0
+		var lake_c: Vector2 = Game.lake_center
+		var water_y := float(terrain.call("water_surface_height"))
+		var bed_y := float(terrain.call("surface_height_at", lake_c.x, lake_c.y))
+		player.global_position = Vector3(lake_c.x, water_y - 1.5, lake_c.y)
+		var depth_now := water_y - bed_y
+		var was_paused := Game.is_paused
+		Game.is_paused = false
+		player.call("_physics_process", 0.016)
+		Game.is_paused = was_paused
+		var swim_ok := bool(player.get("_swimming")) and depth_now > 3.0
+		player.global_position = saved_pos
+		player.velocity = saved_vel
+		player.set("_wading", false)
+		player.set("_swimming", false)
+		player_ok = player_ok and hollow_ok and swim_ok
+		_log("INFO" if player_ok else "FAIL",
+			"PLAYER_WATER_CLIMB floor_deg=%.0f hollow_ok=%s swim_ok=%s lake_depth=%.2f" % [
+				rad_to_deg(player.floor_max_angle), str(hollow_ok), str(swim_ok), depth_now])
+	else:
+		_log("FAIL", "PLAYER_WATER_CLIMB player missing")
+
+	var veg := world.get_node_or_null("Vegetation")
+	var cell_count := 0
+	var active_cells := 0
+	var lod_count := 0
+	if veg != null:
+		var cells: Dictionary = veg.get("_cell_bodies")
+		cell_count = cells.size()
+		for k in cells:
+			var b: StaticBody3D = cells[k]
+			if is_instance_valid(b) and b.collision_layer == 1:
+				active_cells += 1
+		var lods: Array = veg.get("_lod_entries")
+		lod_count = lods.size()
+	var rocks_layer := world.get_node_or_null("Veg_rocks")
+	var has_rock_colliders := false
+	if rocks_layer != null:
+		var rc: Dictionary = rocks_layer.get("_chunks")
+		for k in rc:
+			var mmi: Node = rc[k]
+			if is_instance_valid(mmi) and mmi.get_node_or_null("VegChunkBody") != null:
+				has_rock_colliders = true
+				break
+	var altar_solid := world.get_node_or_null("WindAltar/AltarBody") != null
+	var gate_solid := world.find_child("GateBody", true, false) != null
+	var camp_solid := world.find_child("CampBody", true, false) != null
+	var statue_solid := world.find_child("StatueSolidBody", true, false) != null
+	var neri := world.get_node_or_null("NeriCompanion")
+	var veya := world.get_node_or_null("VeyaCompanion")
+	var companions_passable := (neri == null or not bool(neri.get("solid_body"))) and (veya == null or not bool(veya.get("solid_body")))
+	var colliders_ok := active_cells > 0 and lod_count > 0 and altar_solid and statue_solid and companions_passable
+	_log("INFO" if colliders_ok else "FAIL",
+		"SOLID_PROPS veg_cells=%d/%d lods=%d rocks_body=%s altar=%s gate=%s camp=%s statue=%s companions_free=%s" % [
+			active_cells, cell_count, lod_count, str(has_rock_colliders),
+			str(altar_solid), str(gate_solid), str(camp_solid), str(statue_solid), str(companions_passable)])
+
+	var water_node := world.get_node_or_null("WaterPlane")
+	var water_surface := world.get_node_or_null("WaterPlane/WaterSurface")
+	var water_no_tweens := water_surface != null and water_surface.get_child_count() == 0
+	var water_shader_ok := water_surface is MeshInstance3D and (water_surface as MeshInstance3D).material_override is ShaderMaterial
+	var amb := world.get_node_or_null("Ambience")
+	var amb_ok := amb != null and not amb.is_processing()
+	var perf_ok := water_node != null and water_no_tweens and water_shader_ok and amb_ok
+	_log("INFO" if perf_ok else "FAIL",
+		"WATER_AUDIO_PERF water_shader=%s zero_sparkle_tweens=%s audio_zero_process=%s" % [
+			str(water_shader_ok), str(water_no_tweens), str(amb_ok)])
 
 
 func _world_height(terrain: Node, x: float, z: float) -> float:

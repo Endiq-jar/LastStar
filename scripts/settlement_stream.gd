@@ -412,7 +412,27 @@ func _add_village_ground(root: Node3D, center: Vector2) -> void:
 	root.add_child(ground)
 
 
+static var _lantern_post_mesh: CylinderMesh
+static var _lantern_orb_mesh: SphereMesh
+static var _lantern_post_col: CylinderShape3D
+static var _house_floor_mesh: BoxMesh
+static var _house_trim_mesh: BoxMesh
+
 func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> void:
+	if _lantern_post_mesh == null:
+		_lantern_post_mesh = CylinderMesh.new()
+		_lantern_post_mesh.top_radius = 0.08
+		_lantern_post_mesh.bottom_radius = 0.12
+		_lantern_post_mesh.height = 2.6
+		_lantern_post_mesh.radial_segments = 6
+		_lantern_orb_mesh = SphereMesh.new()
+		_lantern_orb_mesh.radius = 0.18
+		_lantern_orb_mesh.height = 0.36
+		_lantern_orb_mesh.radial_segments = 8
+		_lantern_orb_mesh.rings = 4
+		_lantern_post_col = CylinderShape3D.new()
+		_lantern_post_col.radius = 0.15
+		_lantern_post_col.height = 2.65
 	var post_mat := StandardMaterial3D.new()
 	post_mat.albedo_color = Color.from_hsv(0.08 + float(site_index % 7) * 0.05, 0.35, 0.38)
 	var lamp_mat := StandardMaterial3D.new()
@@ -426,25 +446,23 @@ func _add_courtyard_lanterns(root: Node3D, center: Vector2, site_index: int) -> 
 		var holder := Node3D.new()
 		holder.name = "PlazaLantern_%d" % i
 		holder.position = Vector3(pt.x, float(_world.call("_height", pt.x, pt.y)), pt.y)
+		var lbody := StaticBody3D.new()
+		lbody.collision_layer = 1
+		lbody.collision_mask = 0
+		var lcol := CollisionShape3D.new()
+		lcol.shape = _lantern_post_col
+		lcol.position.y = 1.32
+		lbody.add_child(lcol)
+		holder.add_child(lbody)
 		var post := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.08
-		cyl.bottom_radius = 0.12
-		cyl.height = 2.6
-		cyl.radial_segments = 6
-		post.mesh = cyl
+		post.mesh = _lantern_post_mesh
 		post.position.y = 1.3
 		post.material_override = post_mat
 		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		post.visibility_range_end = 55.0
 		holder.add_child(post)
 		var globe := MeshInstance3D.new()
-		var orb := SphereMesh.new()
-		orb.radius = 0.18
-		orb.height = 0.36
-		orb.radial_segments = 8
-		orb.rings = 4
-		globe.mesh = orb
+		globe.mesh = _lantern_orb_mesh
 		globe.position.y = 2.68
 		globe.material_override = lamp_mat
 		globe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -510,10 +528,13 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	_box_collision(collider, Vector3(2.5, 3, 0.25), Vector3(0.75, 1.5, -2))
 	_box_collision(collider, Vector3(1, 0.6, 0.25), Vector3(-1, 2.7, -2))
 	_box_collision(collider, Vector3(4, 0.2, 4), Vector3(0, -0.1, 0))
+	if _house_floor_mesh == null:
+		_house_floor_mesh = BoxMesh.new()
+		_house_floor_mesh.size = Vector3(3.9, 0.08, 3.9)
+		_house_trim_mesh = BoxMesh.new()
+		_house_trim_mesh.size = Vector3(4.15, 0.18, 4.15)
 	var floor_mesh := MeshInstance3D.new()
-	var floor := BoxMesh.new()
-	floor.size = Vector3(3.9, 0.08, 3.9)
-	floor_mesh.mesh = floor
+	floor_mesh.mesh = _house_floor_mesh
 	floor_mesh.position.y = 0.02
 	var floor_mat := StandardMaterial3D.new()
 	floor_mat.albedo_color = Color.from_hsv(0.055 + float(site_index) * 0.003, 0.48 + float(house_slot) * 0.05, 0.36 + float(site_index) * 0.008)
@@ -521,9 +542,7 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	house.add_child(floor_mesh)
 	var trim := MeshInstance3D.new()
 	trim.name = "RegionalFacadeTrim"
-	var trim_box := BoxMesh.new()
-	trim_box.size = Vector3(4.15, 0.18, 4.15)
-	trim.mesh = trim_box
+	trim.mesh = _house_trim_mesh
 	trim.position = Vector3(0, 2.95, 0)
 	var trim_mat := StandardMaterial3D.new()
 	trim_mat.albedo_color = Color.from_hsv(float(site_index % 14) / 14.0, 0.48, 0.62)

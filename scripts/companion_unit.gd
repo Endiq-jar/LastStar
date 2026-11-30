@@ -12,6 +12,8 @@ const FX := preload("res://scripts/fx.gd")
 var _support_cooldown := 8.0
 var _label: Label3D
 var _slot := 0
+var _player_ref: Node3D
+var _terrain_ref: Node
 
 
 func _ready() -> void:
@@ -66,6 +68,7 @@ func _sync_following() -> void:
 	var idx := active.find(companion_id)
 	var following := idx >= 0
 	visible = following
+	set_process(following)
 	_slot = maxi(0, idx)
 	if following:
 		add_to_group("story_npc")
@@ -80,16 +83,18 @@ func _sync_following() -> void:
 func _process(delta: float) -> void:
 	if Game.is_paused or not visible:
 		return
-	var player := get_tree().get_first_node_in_group("player") as Node3D
-	if player == null:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		_player_ref = get_tree().get_first_node_in_group("player") as Node3D
+	if _player_ref == null:
 		return
+	if _terrain_ref == null or not is_instance_valid(_terrain_ref):
+		_terrain_ref = get_parent().get_node_or_null("Terrain")
 	var offset := Vector3(-1.85, 0.0, 1.45) if _slot % 2 == 0 else Vector3(1.85, 0.0, -1.45)
-	var desired := player.global_position + offset
-	var terrain := get_parent().get_node_or_null("Terrain")
-	if terrain != null and player.global_position.y < 400.0 and not Game.in_final_dungeon:
-		desired.y = float(terrain.call("get_height_at", desired.x, desired.z))
+	var desired := _player_ref.global_position + offset
+	if _terrain_ref != null and _player_ref.global_position.y < 400.0 and not Game.in_final_dungeon:
+		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
-		desired.y = player.global_position.y
+		desired.y = _player_ref.global_position.y
 	var distance := global_position.distance_to(desired)
 	if distance > 20.0:
 		global_position = desired
@@ -100,7 +105,7 @@ func _process(delta: float) -> void:
 	if _support_cooldown > 0.0:
 		return
 
-	var nearest := _nearest_foe(player.global_position, 14.0)
+	var nearest := _nearest_foe(_player_ref.global_position, 14.0)
 	if nearest == null:
 		return
 	var bond := Game.companion_bond(companion_id)

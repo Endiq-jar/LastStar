@@ -71,12 +71,16 @@ const FAR_SINK := 10.0
 ## Collision is a patch that follows the player rather than a shape covering the
 ## map: a concave shape over 10 km at this resolution is tens of millions of
 ## triangles, and none of it is anywhere the player is.
-const COLLIDE_SPAN := 320.0
-const COLLIDE_STEP := 8.0
+const COLLIDE_SPAN := 224.0
+const COLLIDE_STEP := 4.0
+const LAKE_DEPTH := 9.8
+const POND_DEPTH := 5.6
+const RIVER_DEPTH := 6.4
+const WATER_SURFACE_OFFSET := 0.35
 
 ## Extra high-frequency surface detail, metres. The analytic height function is
-## smooth on purpose (collision and gameplay snapping have to agree with it), so
-## the rendered vertices get a small bump of their own.
+## smooth on purpose; both rendered Near tiles and the 4 m collision patch share
+## _surface_point() so physics and visuals agree down to every triangle.
 const SURFACE_DETAIL := 0.22
 const NOISE_SEED := 20261109
 
@@ -93,10 +97,8 @@ var _village_cells: Dictionary = {}
 var height_noise: FastNoiseLite
 var ridge_noise: FastNoiseLite
 var detail_noise: FastNoiseLite
-## Small-scale surface bump. Deliberately SEPARATE from get_height_at(): the
-## analytic height is the collision and gameplay authority, so adding this there
-## would make every physics query disagree with the visual mesh. Only rendered
-## vertices get it.
+## Small-scale surface bump shared across Near visual tiles and the 4 m collision
+## patch so steep slopes and crests never bury or launch the player.
 var surface_noise: FastNoiseLite
 
 var _material: ShaderMaterial
@@ -110,6 +112,10 @@ var _near_center := Vector2i(999999, 999999)
 var _mid_center := Vector2i(999999, 999999)
 var _built_at := Vector2(1e9, 1e9)
 var _collide_at := Vector2(1e9, 1e9)
+var _collide_faces := PackedVector3Array()
+var _collide_pts := PackedVector3Array()
+var _near_pts := PackedVector3Array()
+var _st := SurfaceTool.new()
 var _player: Node3D
 ## Timing of the latest main-thread chunk build, exposed to the debug overlay.
 var last_chunk_ms := 0.0
@@ -239,11 +245,11 @@ func river_x(z: float) -> float:
 	return 150.0 * sin(z * 0.0016) + 80.0 * sin(z * 0.0041 + 1.1) + 60.0
 
 
-## Pull a height down to a flat bed inside `radius`, with soft banks.
+## Pull a height down to a flat bed inside `radius`, with crisp shoreline banks.
 func _carve(h: float, dist: float, radius: float, bed: float) -> float:
 	if dist >= radius:
 		return h
-	var w := 1.0 - smoothstep(radius * 0.45, radius, dist)
+	var w := 1.0 - smoothstep(radius * 0.55, radius, dist)
 	return lerpf(h, bed, w)
 
 
@@ -285,13 +291,13 @@ func get_height_at(x: float, z: float) -> float:
 	if sea > 0.0:
 		h -= sea * 62.0
 
-	# Standing water. All three are the same operation: a flat bed a little under
-	# the waterline, soft banks, and the noise left alone outside them.
-	h = _carve(h, Vector2(x, z).distance_to(LAKE_CENTER), LAKE_RADIUS, SEA_LEVEL - 4.5)
+	# Deep basins for standing and flowing water so players wade at shores and swim
+	# across open water instead of walking across a shallow puddle floor.
+	h = _carve(h, Vector2(x, z).distance_to(LAKE_CENTER), LAKE_RADIUS, SEA_LEVEL - LAKE_DEPTH)
 	for pond in PONDS:
-		h = _carve(h, Vector2(x, z).distance_to(Vector2(pond.x, pond.y)), pond.z, SEA_LEVEL - 1.6)
+		h = _carve(h, Vector2(x, z).distance_to(Vector2(pond.x, pond.y)), pond.z, SEA_LEVEL - POND_DEPTH)
 	if absf(z) < 3400.0:
-		h = _carve(h, absf(x - river_x(z)), RIVER_REACH, SEA_LEVEL - 2.6)
+		h = _carve(h, absf(x - river_x(z)), RIVER_REACH, SEA_LEVEL - RIVER_DEPTH)
 	for pad in _nearby_village_pads(x, z):
 		var blend := _village_blend(x, z, pad)
 		if blend > 0.0:
@@ -331,20 +337,15 @@ func surface_height_at(x: float, z: float) -> float:
 	var z1 := z0 + step
 	var fx := clampf((x - x0) / step, 0.0, 1.0)
 	var fz := clampf((z - z0) / step, 0.0, 1.0)
-	var h00 := get_height_at(x0, z0)
-	var h10 := get_height_at(x1, z0)
-	var h01 := get_height_at(x0, z1)
-	var h11 := get_height_at(x1, z1)
+	var h00 := _surface_point(x0, z0).y
+	var h10 := _surface_point(x1, z0).y
+	var h01 := _surface_point(x0, z1).y
+	var h11 := _surface_point(x1, z1).y
 	# Triangles are (p00,p10,p01) and (p10,p11,p01): the split runs from the
-	# p10 corner to the p01 corner, so fx + fz < 1 is the first triangle.
-	var h := 0.0
+	# p10 corner to the p01 corner, so fx + fz <= 1 is the first triangle.
 	if fx + fz <= 1.0:
-		h = h00 + (h10 - h00) * fx + (h01 - h00) * fz
-	else:
-		h = h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
-	if h < SEA_LEVEL + 1.0 or is_village_ground(x, z):
-		return h
-	return h + surface_noise.get_noise_2d(x, z) * SURFACE_DETAIL
+		return h00 + (h10 - h00) * fx + (h01 - h00) * fz
+	return h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
 
 
 func biome_at(x: float, z: float) -> String:
@@ -366,7 +367,11 @@ func get_slope_at(x: float, z: float) -> float:
 
 
 func is_underwater(x: float, z: float) -> bool:
-	return get_height_at(x, z) < SEA_LEVEL
+	return get_height_at(x, z) < SEA_LEVEL + WATER_SURFACE_OFFSET
+
+
+func water_surface_height() -> float:
+	return SEA_LEVEL + WATER_SURFACE_OFFSET
 
 
 ## Turn an arbitrary point into one that is guaranteed to be above the ground.
@@ -424,6 +429,8 @@ func _queue_near(center: Vector2i) -> void:
 		if absi(d.x) > NEAR_RING or absi(d.y) > NEAR_RING:
 			var node: MeshInstance3D = _near[key]
 			if is_instance_valid(node):
+				if node.get_parent() == self:
+					remove_child(node)
 				node.queue_free()
 			_near.erase(key)
 
@@ -440,6 +447,8 @@ func _queue_mid(center: Vector2i) -> void:
 		if absi(d.x) > MID_RING or absi(d.y) > MID_RING:
 			var node: MeshInstance3D = _mid[key]
 			if is_instance_valid(node):
+				if node.get_parent() == self:
+					remove_child(node)
 				node.queue_free()
 			_mid.erase(key)
 
@@ -459,6 +468,8 @@ func _queue_mid_over_window() -> void:
 				continue
 			var node: MeshInstance3D = _mid[key]
 			if is_instance_valid(node):
+				if node.get_parent() == self:
+					remove_child(node)
 				node.queue_free()
 			_mid.erase(key)
 			if absi(mx - _mid_center.x) <= MID_RING and absi(mz - _mid_center.y) <= MID_RING:
@@ -505,33 +516,32 @@ func _build_near(key: Vector2i) -> void:
 	var step := NEAR_TILE / float(NEAR_QUADS)
 	var x0 := float(key.x) * NEAR_TILE
 	var z0 := float(key.y) * NEAR_TILE
-	var pts := PackedVector3Array()
-	pts.resize((NEAR_QUADS + 1) * (NEAR_QUADS + 1))
+	var pts_len := (NEAR_QUADS + 1) * (NEAR_QUADS + 1)
+	if _near_pts.size() != pts_len:
+		_near_pts.resize(pts_len)
 	for gz in range(NEAR_QUADS + 1):
 		for gx in range(NEAR_QUADS + 1):
-			pts[gz * (NEAR_QUADS + 1) + gx] = _surface_point(x0 + gx * step, z0 + gz * step)
-	var near_mesh: Mesh = NativeBridge.build_terrain_array_mesh(pts, NEAR_QUADS, 6.0)
+			_near_pts[gz * (NEAR_QUADS + 1) + gx] = _surface_point(x0 + gx * step, z0 + gz * step)
+	var near_mesh: Mesh = NativeBridge.build_terrain_array_mesh(_near_pts, NEAR_QUADS, 6.0)
 	if near_mesh == null:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_st.clear()
+		_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var row := NEAR_QUADS + 1
 		for gz in range(NEAR_QUADS):
 			for gx in range(NEAR_QUADS):
-				var p00 := pts[gz * row + gx]
-				var p10 := pts[gz * row + gx + 1]
-				var p01 := pts[(gz + 1) * row + gx]
-				var p11 := pts[(gz + 1) * row + gx + 1]
-				# Winding: Godot computes a triangle normal as (p1-p3) x (p1-p2), so
-				# (p00,p01,p10) produced a DOWNWARD normal - an invisible, inside-out
-				# surface. Counter-clockwise from above is the correct order.
+				var p00 := _near_pts[gz * row + gx]
+				var p10 := _near_pts[gz * row + gx + 1]
+				var p01 := _near_pts[(gz + 1) * row + gx]
+				var p11 := _near_pts[(gz + 1) * row + gx + 1]
+				# Counter-clockwise winding from above matches surface_height_at.
 				for v in [p00, p10, p01, p10, p11, p01]:
-					st.set_uv(Vector2(v.x, v.z) * 0.02)
-					st.add_vertex(v)
+					_st.set_uv(Vector2(v.x, v.z) * 0.02)
+					_st.add_vertex(v)
 		# Skirts: a wall dropping 6 m from each edge, so the 4 m near mesh and the
 		# 32 m mid mesh cannot show a sliver of sky at the seam between them.
-		_add_skirts(st, pts, row, x0, z0, step)
-		st.generate_normals()
-		near_mesh = st.commit()
+		_add_skirts(_st, _near_pts, row, x0, z0, step)
+		_st.generate_normals()
+		near_mesh = _st.commit()
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Near_%d_%d" % [key.x, key.y]
@@ -650,35 +660,53 @@ func _build_far_shell() -> void:
 	add_child(_far)
 
 
-## A concave collision patch around the player, rebuilt as they walk. Physics only
-## ever touches the ground within a few hundred metres of them, so the rest of a
-## 10 km map does not need collision at all.
+## A concave collision patch around the player matching the 4 m rendered Near
+## mesh vertex-for-vertex and diagonal-for-diagonal. Built straight into a
+## reused PackedVector3Array (no SurfaceTool / ArrayMesh overhead) so mobile
+## CPUs rebuild seamlessly without stutters, sinking, or slope seams.
 func _rebuild_collision(at: Vector2) -> void:
 	if _body == null:
 		return
-	var snap := COLLIDE_STEP * 4.0
+	var snap := COLLIDE_STEP * 8.0
 	var cx := snappedf(at.x, snap)
 	var cz := snappedf(at.y, snap)
 	_collide_at = Vector2(cx, cz)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var half := COLLIDE_SPAN * 0.5
 	var n := int(COLLIDE_SPAN / COLLIDE_STEP)
-	var points := _sample_grid(Vector2(cx - half, cz - half), COLLIDE_STEP, n, false)
 	var row := n + 1
+	var pts_len := row * row
+	if _collide_pts.size() != pts_len:
+		_collide_pts.resize(pts_len)
+	var ox := cx - half
+	var oz := cz - half
+	for gz in range(row):
+		var z := oz + float(gz) * COLLIDE_STEP
+		var row_off := gz * row
+		for gx in range(row):
+			_collide_pts[row_off + gx] = _surface_point(ox + float(gx) * COLLIDE_STEP, z)
+
+	var face_count := n * n * 6
+	if _collide_faces.size() != face_count:
+		_collide_faces.resize(face_count)
+	var write_idx := 0
 	for gz in range(n):
+		var r0 := gz * row
+		var r1 := r0 + row
 		for gx in range(n):
-			var p00 := points[gz * row + gx]
-			var p10 := points[gz * row + gx + 1]
-			var p01 := points[(gz + 1) * row + gx]
-			var p11 := points[(gz + 1) * row + gx + 1]
-			for v in [p00, p10, p01, p10, p11, p01]:
-				st.add_vertex(v)
-	var mesh := st.commit()
-	var shape: ConcavePolygonShape3D = mesh.create_trimesh_shape()
-	# One-sided concave collision silently lets bodies fall straight through a
-	# triangle wound the wrong way - catastrophic and invisible in the editor, so
-	# pay the small cost of two-sided collision.
+			var p00 := _collide_pts[r0 + gx]
+			var p10 := _collide_pts[r0 + gx + 1]
+			var p01 := _collide_pts[r1 + gx]
+			var p11 := _collide_pts[r1 + gx + 1]
+			_collide_faces[write_idx] = p00
+			_collide_faces[write_idx + 1] = p10
+			_collide_faces[write_idx + 2] = p01
+			_collide_faces[write_idx + 3] = p10
+			_collide_faces[write_idx + 4] = p11
+			_collide_faces[write_idx + 5] = p01
+			write_idx += 6
+
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(_collide_faces)
 	shape.set_backface_collision_enabled(true)
 	for child in _body.get_children():
 		if child is CollisionShape3D:

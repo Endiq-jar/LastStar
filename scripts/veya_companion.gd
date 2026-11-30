@@ -2,11 +2,14 @@ extends "res://scripts/settler.gd"
 ## Veya travels with her existing Lunareth identity after her personal quest.
 ## Her Gift slows one nearby scout; with Neri present it also interrupts it.
 var _support_cooldown := 12.0
+var _player_ref: CharacterBody3D
+var _terrain_ref: Node
 
 
 func _ready() -> void:
 	set("site_id", "lunareth")
 	set("resident_index", 0)
+	solid_body = false
 	super._ready()
 	Game.collection_changed.connect(_sync_following)
 	_sync_following()
@@ -15,20 +18,23 @@ func _ready() -> void:
 func _sync_following() -> void:
 	var following := bool(Game.guard_story.get("veya_following", false)) and int(Game.guard_story.get("wander_story_stage", 0)) == 4
 	visible = following
+	set_process(following)
 	if following: add_to_group("story_npc")
 	else: remove_from_group("story_npc")
 
 
 func _process(delta: float) -> void:
 	if Game.is_paused or not visible: return
-	var player := get_tree().get_first_node_in_group("player") as CharacterBody3D
-	if player == null: return
-	var desired := player.global_position + Vector3(-1.7, 0, -1.7)
-	var terrain := get_parent().get_node_or_null("Terrain")
-	if terrain != null and player.global_position.y < 400.0 and not Game.in_final_dungeon:
-		desired.y = float(terrain.call("get_height_at", desired.x, desired.z))
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		_player_ref = get_tree().get_first_node_in_group("player") as CharacterBody3D
+	if _player_ref == null: return
+	if _terrain_ref == null or not is_instance_valid(_terrain_ref):
+		_terrain_ref = get_parent().get_node_or_null("Terrain")
+	var desired := _player_ref.global_position + Vector3(-1.7, 0, -1.7)
+	if _terrain_ref != null and _player_ref.global_position.y < 400.0 and not Game.in_final_dungeon:
+		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
-		desired.y = player.global_position.y
+		desired.y = _player_ref.global_position.y
 	var distance := global_position.distance_to(desired)
 	if distance > 20.0: global_position = desired
 	elif distance > 2.0: global_position = global_position.move_toward(desired, 4.5 * delta)
@@ -36,10 +42,10 @@ func _process(delta: float) -> void:
 	if _support_cooldown > 0.0: return
 	for foe in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(foe) or foe.is_queued_for_deletion() or not foe is Node3D or not foe.has_method("apply_slow"): continue
-		if foe.global_position.distance_to(player.global_position) >= 12.0: continue
-		var ray := PhysicsRayQueryParameters3D.create(player.global_position + Vector3(0, 1, 0), foe.global_position + Vector3(0, 0.8, 0), 1)
-		ray.exclude = [player.get_rid()]
-		if not player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): continue
+		if foe.global_position.distance_to(_player_ref.global_position) >= 12.0: continue
+		var ray := PhysicsRayQueryParameters3D.create(_player_ref.global_position + Vector3(0, 1, 0), foe.global_position + Vector3(0, 0.8, 0), 1)
+		ray.exclude = [_player_ref.get_rid()]
+		if not _player_ref.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): continue
 		_support_cooldown = 22.0
 		var bond := Game.companion_bond("veya")
 		foe.call("apply_slow", 6.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (5.0 if bond >= 4 else 4.0))

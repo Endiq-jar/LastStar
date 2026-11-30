@@ -66,6 +66,16 @@ func _ready() -> void:
 	base.material_override = base_material
 	base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(base)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var cbox := BoxShape3D.new()
+	cbox.size = base_mesh.size
+	col.shape = cbox
+	col.position.y = base_mesh.size.y * 0.5
+	body.add_child(col)
+	add_child(body)
 	if shape in ["bell", "board", "banner"]:
 		var top := MeshInstance3D.new()
 		if shape == "bell":

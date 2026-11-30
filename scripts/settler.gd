@@ -6,9 +6,11 @@ const LOD_START := [0.0, 10.0, 25.0, 50.0]
 const LOD_END := [10.0, 25.0, 50.0, 100.0]
 var site_id := ""
 var resident_index := 0
+var solid_body := true
 static var _lod_meshes: Array[ArrayMesh] = []
 static var _skin: StandardMaterial3D
 static var _clothes: Dictionary = {}
+static var _npc_capsule: CapsuleShape3D
 
 
 static func _box(size: Vector3) -> BoxMesh:
@@ -107,3 +109,17 @@ func _ready() -> void:
 	label.pixel_size = 0.004
 	label.outline_size = 8
 	add_child(label)
+	if solid_body:
+		if _npc_capsule == null:
+			_npc_capsule = CapsuleShape3D.new()
+			_npc_capsule.radius = 0.28
+			_npc_capsule.height = 1.75
+		var body := StaticBody3D.new()
+		body.name = "ResidentBody"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var col := CollisionShape3D.new()
+		col.shape = _npc_capsule
+		col.position.y = 0.88
+		body.add_child(col)
+		add_child(body)

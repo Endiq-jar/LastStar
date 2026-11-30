@@ -4,6 +4,8 @@ extends Node3D
 var _home := Vector3.ZERO
 var _support_cooldown := 8.0
 var _label: Label3D
+var _player_ref: Node3D
+var _terrain_ref: Node
 const RESIDENT := preload("res://scripts/settler.gd")
 static var _lod_meshes: Array[ArrayMesh] = []
 
@@ -56,6 +58,7 @@ func _sync_following() -> void:
 	if _label == null: return
 	var following := bool(Game.guard_story.get("ilyra_following", false))
 	_label.text = "Ilyra · travelling companion\nF / Talk" if following else "Star Guard Ilyra\nTalk: F or Talk button"
+	set_process(following)
 	if not following:
 		global_position = _home
 
@@ -63,14 +66,16 @@ func _sync_following() -> void:
 func _process(delta: float) -> void:
 	if Game.is_paused or not bool(Game.guard_story.get("ilyra_following", false)):
 		return
-	var player := get_tree().get_first_node_in_group("player") as Node3D
-	if player == null: return
-	var desired := player.global_position + Vector3(1.7, 0, 1.7)
-	var terrain := get_parent().get_node_or_null("Terrain")
-	if terrain != null and player.global_position.y < 400.0 and not Game.in_final_dungeon:
-		desired.y = float(terrain.call("get_height_at", desired.x, desired.z))
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		_player_ref = get_tree().get_first_node_in_group("player") as Node3D
+	if _player_ref == null: return
+	if _terrain_ref == null or not is_instance_valid(_terrain_ref):
+		_terrain_ref = get_parent().get_node_or_null("Terrain")
+	var desired := _player_ref.global_position + Vector3(1.7, 0, 1.7)
+	if _terrain_ref != null and _player_ref.global_position.y < 400.0 and not Game.in_final_dungeon:
+		desired.y = float(_terrain_ref.call("surface_height_at", desired.x, desired.z)) if _terrain_ref.has_method("surface_height_at") else float(_terrain_ref.call("get_height_at", desired.x, desired.z))
 	else:
-		desired.y = player.global_position.y
+		desired.y = _player_ref.global_position.y
 	var distance := global_position.distance_to(desired)
 	if distance > 20.0:
 		global_position = desired
@@ -79,7 +84,7 @@ func _process(delta: float) -> void:
 	_support_cooldown = maxf(0.0, _support_cooldown - delta)
 	if _support_cooldown <= 0.0 and Game.current_hp() < Game.max_hp() * 0.8:
 		for enemy in get_tree().get_nodes_in_group("enemy"):
-			if enemy is Node3D and is_instance_valid(enemy) and enemy.global_position.distance_to(player.global_position) < 16.0:
+			if enemy is Node3D and is_instance_valid(enemy) and enemy.global_position.distance_to(_player_ref.global_position) < 16.0:
 				_support_cooldown = 18.0
 				var bond := Game.companion_bond("ilyra")
 				var amount := 145.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (125.0 if bond >= 3 else (105.0 if bond >= 2 else 75.0))

@@ -784,6 +784,26 @@ func _build_spawn_glade() -> void:
 	stone.rotation_degrees = Vector3(0, 25, 0)
 	altar.add_child(stone)
 
+	var altar_body := StaticBody3D.new()
+	altar_body.name = "AltarBody"
+	altar_body.collision_layer = 1
+	altar_body.collision_mask = 0
+	var dais_col := CollisionShape3D.new()
+	var dais_cyl := CylinderShape3D.new()
+	dais_cyl.radius = 3.0
+	dais_cyl.height = 0.28
+	dais_col.shape = dais_cyl
+	dais_col.position.y = 0.12
+	altar_body.add_child(dais_col)
+	var mono_col := CollisionShape3D.new()
+	var mono_cyl := CylinderShape3D.new()
+	mono_cyl.radius = 0.44
+	mono_cyl.height = 1.6
+	mono_col.shape = mono_cyl
+	mono_col.position.y = 0.85
+	altar_body.add_child(mono_col)
+	altar.add_child(altar_body)
+
 	# Seven stones around an 11 m ring, 1.5-2.6 m tall.
 	#
 	# They were six at 3.4-5.2 m on a 9 m ring, which reads as a quarry wall
@@ -884,6 +904,13 @@ func _load_stone_tex(path: String) -> Texture2D:
 
 func _scatter_landmarks() -> void:
 	var stone_mat := _stone_material()
+	var lintel_box := BoxMesh.new()
+	lintel_box.size = Vector3(7.0, 1.1, 1.6)
+	var gate_pillar_shape := CylinderShape3D.new()
+	gate_pillar_shape.radius = 0.65
+	gate_pillar_shape.height = 8.5
+	var gate_lintel_shape := BoxShape3D.new()
+	gate_lintel_shape.size = Vector3(7.0, 1.1, 1.6)
 
 	# Wind arches: tall broken gates that read like Genshin's ruins.
 	for i in range(7):
@@ -898,40 +925,49 @@ func _scatter_landmarks() -> void:
 		gate.position = Vector3(x, y, z)
 		gate.rotation.y = _rng.randf() * TAU
 		_props.add_child(gate)
+		var gate_body := StaticBody3D.new()
+		gate_body.name = "GateBody"
+		gate_body.collision_layer = 1
+		gate_body.collision_mask = 0
 		for side in [-1.0, 1.0]:
 			var pillar := MeshInstance3D.new()
 			pillar.mesh = VegMeshes.trunk(8.5, 0.72, 0.22, 0.05 * side, 7)
 			pillar.material_override = stone_mat
 			pillar.position = Vector3(2.6 * side, 0.0, 0)
 			gate.add_child(pillar)
+			var pcol := CollisionShape3D.new()
+			pcol.shape = gate_pillar_shape
+			pcol.position = Vector3(2.6 * side, 4.25, 0.0)
+			gate_body.add_child(pcol)
 		var lintel := MeshInstance3D.new()
-		# The lintel stays a box - a fallen gate's crossbeam was a cut block - but
-		# it now carries the rock texture like the pillars it sits on.
-		var box2 := BoxMesh.new()
-		box2.size = Vector3(7.0, 1.1, 1.6)
-		lintel.mesh = box2
+		lintel.mesh = lintel_box
 		lintel.material_override = stone_mat
 		lintel.position.y = 8.4
 		gate.add_child(lintel)
+		var lcol := CollisionShape3D.new()
+		lcol.shape = gate_lintel_shape
+		lcol.position.y = 8.4
+		gate_body.add_child(lcol)
+		gate.add_child(gate_body)
 
-		# Bone cloth hung from the lintel: the gates are the one built structure a
-		# player walks under, and a banner between the pillars is what makes them
-		# read as a place rather than as two grey columns and a beam.
+		# Bone cloth hung from the lintel.
 		var banner := BoneCloth.hanging(Color(0.92, 0.88, 0.79), 0.85)
 		if banner != null:
-			# The lintel is 1.1 m deep and centred on 8.4, so its underside is here.
 			banner.position = Vector3(0.0, 7.85, 0.15)
 			gate.add_child(banner)
 
-	# Crystal formations.
-	#
-	# Opaque, and half as many. These were 85%-alpha prisms with an emission
-	# energy of 1.2, and from any distance at all a transparent prism lit from
-	# inside reads as a flat coloured plank lying on the hill - which is what the
-	# thin blue rectangles scattered across the wide shot were. A crystal is a
-	# solid object; the emission is what makes it glow, and it does not need the
-	# alpha channel to do it.
+	# Crystal formations (shared per-color materials + solid collision).
 	var crystal_colors := [Color(0.55, 0.85, 1.0), Color(0.75, 0.6, 1.0), Color(1.0, 0.78, 0.55)]
+	var crystal_mats: Array[StandardMaterial3D] = []
+	for col in crystal_colors:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(col.r * 0.55, col.g * 0.55, col.b * 0.60, 1.0)
+		m.emission_enabled = true
+		m.emission = col
+		m.emission_energy_multiplier = 0.9
+		m.roughness = 0.18
+		m.metallic = 0.35
+		crystal_mats.append(m)
 	for i in range(9):
 		var a := _rng.randf() * TAU
 		var r := _rng.randf_range(60.0, 760.0)
@@ -943,31 +979,68 @@ func _scatter_landmarks() -> void:
 		var cluster := Node3D.new()
 		cluster.position = Vector3(x, y - 0.2, z)
 		_props.add_child(cluster)
-		var col: Color = crystal_colors[i % crystal_colors.size()]
+		var cbody := StaticBody3D.new()
+		cbody.name = "CrystalClusterBody"
+		cbody.collision_layer = 1
+		cbody.collision_mask = 0
+		var cmat: StandardMaterial3D = crystal_mats[i % crystal_mats.size()]
 		for k in range(_rng.randi_range(3, 6)):
 			var crystal := MeshInstance3D.new()
 			var mesh := PrismMesh.new()
+			var sx := _rng.randf_range(0.3, 0.7)
 			var h := _rng.randf_range(0.8, 2.4)
-			mesh.size = Vector3(_rng.randf_range(0.3, 0.7), h, _rng.randf_range(0.3, 0.7))
+			var sz := _rng.randf_range(0.3, 0.7)
+			mesh.size = Vector3(sx, h, sz)
 			crystal.mesh = mesh
-			var m := StandardMaterial3D.new()
-			# Opaque, and the albedo is darker than the glow on purpose: the
-			# emission is what the eye reads as the crystal, and an albedo as
-			# bright as the emission just blows the shape out to a flat plate.
-			m.albedo_color = Color(col.r * 0.55, col.g * 0.55, col.b * 0.60, 1.0)
-			m.emission_enabled = true
-			m.emission = col
-			m.emission_energy_multiplier = 0.9
-			m.roughness = 0.18
-			m.metallic = 0.35
-			crystal.material_override = m
-			crystal.position = Vector3(_rng.randf_range(-1.2, 1.2), h * 0.5, _rng.randf_range(-1.2, 1.2))
-			crystal.rotation_degrees = Vector3(_rng.randf_range(-18, 18), _rng.randf() * 360, _rng.randf_range(-18, 18))
+			crystal.material_override = cmat
+			crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			crystal.visibility_range_end = 220.0
+			var cpos := Vector3(_rng.randf_range(-1.2, 1.2), h * 0.5, _rng.randf_range(-1.2, 1.2))
+			var crot := Vector3(_rng.randf_range(-18, 18), _rng.randf() * 360, _rng.randf_range(-18, 18))
+			crystal.position = cpos
+			crystal.rotation_degrees = crot
 			cluster.add_child(crystal)
+			var ccol := CollisionShape3D.new()
+			var cbox := BoxShape3D.new()
+			cbox.size = Vector3(maxf(sx, 0.35), h, maxf(sz, 0.35))
+			ccol.shape = cbox
+			ccol.position = cpos
+			ccol.rotation_degrees = crot
+			cbody.add_child(ccol)
+		cluster.add_child(cbody)
 
-	# Campfires + wooden shelter props near waypoints for a lived-in feel.
+	# Campfires + wooden shelter props (shared meshes/material/tween + solid collision).
 	var wood := StandardMaterial3D.new()
 	wood.albedo_color = Color(0.45, 0.32, 0.23)
+	var log_cyl := CylinderMesh.new()
+	log_cyl.top_radius = 0.16
+	log_cyl.bottom_radius = 0.2
+	log_cyl.height = 1.8
+	log_cyl.radial_segments = 6
+	var fmesh := SphereMesh.new()
+	fmesh.radius = 0.28
+	fmesh.height = 0.9
+	fmesh.radial_segments = 8
+	fmesh.rings = 4
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.albedo_color = Color(1.0, 0.6, 0.2, 0.9)
+	fm.emission_enabled = true
+	fm.emission = Color(1.0, 0.55, 0.15)
+	fm.emission_energy_multiplier = 3.0
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.18, 2.6, 0.18)
+	var roof_mesh := BoxMesh.new()
+	roof_mesh.size = Vector3(4.4, 0.35, 4.4)
+	var post_shape := BoxShape3D.new()
+	post_shape.size = Vector3(0.24, 2.6, 0.24)
+	var roof_shape := BoxShape3D.new()
+	roof_shape.size = Vector3(4.4, 0.35, 4.4)
+	var hearth_shape := CylinderShape3D.new()
+	hearth_shape.radius = 0.72
+	hearth_shape.height = 0.55
+	var fire_tween_started := false
+
 	for i in range(6):
 		var a := _rng.randf() * TAU
 		var r := _rng.randf_range(70.0, 680.0)
@@ -979,75 +1052,56 @@ func _scatter_landmarks() -> void:
 		var camp := Node3D.new()
 		camp.position = Vector3(x, y, z)
 		_props.add_child(camp)
+		var camp_body := StaticBody3D.new()
+		camp_body.name = "CampBody"
+		camp_body.collision_layer = 1
+		camp_body.collision_mask = 0
+		var hearth_col := CollisionShape3D.new()
+		hearth_col.shape = hearth_shape
+		hearth_col.position.y = 0.28
+		camp_body.add_child(hearth_col)
 		for k in range(3):
 			var log_mesh := MeshInstance3D.new()
-			var cyl := CylinderMesh.new()
-			cyl.top_radius = 0.16
-			cyl.bottom_radius = 0.2
-			cyl.height = 1.8
-			cyl.radial_segments = 6
-			log_mesh.mesh = cyl
+			log_mesh.mesh = log_cyl
 			log_mesh.material_override = wood
 			var aa := TAU * float(k) / 3.0
 			log_mesh.position = Vector3(cos(aa) * 0.5, 0.2, sin(aa) * 0.5)
 			log_mesh.rotation_degrees = Vector3(74, rad_to_deg(aa), 0)
 			camp.add_child(log_mesh)
 		var fire := MeshInstance3D.new()
-		var fmesh := SphereMesh.new()
-		fmesh.radius = 0.28
-		fmesh.height = 0.9
 		fire.mesh = fmesh
-		var fm := StandardMaterial3D.new()
-		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		fm.albedo_color = Color(1.0, 0.6, 0.2, 0.9)
-		fm.emission_enabled = true
-		fm.emission = Color(1.0, 0.55, 0.15)
-		fm.emission_energy_multiplier = 3.0
 		fire.material_override = fm
 		fire.position.y = 0.4
+		fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		camp.add_child(fire)
-		# Campfire glow is emissive only - no OmniLight3D.
-		#
-		# Six campfires across the valley each added a real-time point light to a
-		# renderer with no clustered lighting, so all six were evaluated per pixel
-		# on every lit surface that overlapped their range. The fire mesh below is
-		# already unshaded and emissive at 3x; the light added almost nothing to
-		# the image and a permanent cost to the frame.
-		#
-		# If a genuine ground-glow is wanted later, the cheap version is a single
-		# unshaded additive decal quad lying on the terrain, not a light.
-		# Flicker the fire's own emission instead of a light's energy. Same visual
-		# read, no lighting cost. The tween loops for the life of the node.
-		var t := fire.create_tween().set_loops()
-		t.tween_property(fm, "emission_energy_multiplier", 2.0, 0.5)
-		t.tween_property(fm, "emission_energy_multiplier", 3.4, 0.7)
+		if not fire_tween_started:
+			fire_tween_started = true
+			var t := fire.create_tween().set_loops()
+			t.tween_property(fm, "emission_energy_multiplier", 2.0, 0.5)
+			t.tween_property(fm, "emission_energy_multiplier", 3.4, 0.7)
 
-		# A roofed pavilion around the fire.
-		#
-		# Until now the valley had walls (the ruin gates, the altar ring) but no
-		# ceilings, so there was nowhere for a player to stand that was covered -
-		# and nothing for the entity culler to prove its roof test on. Four posts
-		# and a slab also turn a campfire into a shelter, which is what the note
-		# above has been calling it all along.
 		for side in [-1.0, 1.0]:
 			for front in [-1.0, 1.0]:
 				var post := MeshInstance3D.new()
-				var post_mesh := BoxMesh.new()
-				post_mesh.size = Vector3(0.18, 2.6, 0.18)
 				post.mesh = post_mesh
 				post.material_override = wood
 				post.position = Vector3(1.7 * side, 1.3, 1.7 * front)
 				camp.add_child(post)
+				var pcol := CollisionShape3D.new()
+				pcol.shape = post_shape
+				pcol.position = Vector3(1.7 * side, 1.3, 1.7 * front)
+				camp_body.add_child(pcol)
 		var roof := MeshInstance3D.new()
-		var roof_mesh := BoxMesh.new()
-		roof_mesh.size = Vector3(4.4, 0.35, 4.4)
 		roof.mesh = roof_mesh
 		roof.material_override = wood
 		roof.position.y = 2.7
 		camp.add_child(roof)
+		var rcol := CollisionShape3D.new()
+		rcol.shape = roof_shape
+		rcol.position.y = 2.7
+		camp_body.add_child(rcol)
+		camp.add_child(camp_body)
 
-		# Bone cloth in the shelter: a drape across the open side, a carpet on the
-		# floor and a heap of bones the fire was lit on.
 		var drape := BoneCloth.drape(Color(0.34, 0.40, 0.48), 0.42)
 		if drape != null:
 			drape.position = Vector3(0.0, 2.5, 1.95)
@@ -1455,6 +1509,7 @@ func _build_environment_vegetation(t: Node, player: Node3D) -> void:
 		# Per-species streaming radius. Small detail does not need to exist at
 		# 130 m; see the note on the species table.
 		layer.set("casts_shadow", bool(spec.get("casts_shadow", false)))
+		layer.set("has_collision", bool(spec.get("solid", false)))
 		layer.set("chunk_radius", int(spec["radius"]))
 		layer.set("material", mat)
 		# Fewer chunks per frame than the demo scene: the world is already

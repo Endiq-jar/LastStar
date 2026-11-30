@@ -10,6 +10,8 @@ const SpellEffects := preload("res://scripts/spell_effects.gd")
 const WALK_SPEED := 6.4
 const SPRINT_SPEED := 10.8
 const GLIDE_SPEED := 8.4
+const SWIM_SPEED := 5.2
+const FAST_SWIM_SPEED := 7.6
 const JUMP_VELOCITY := 8.6
 const DOUBLE_JUMP_VELOCITY := 7.4
 const GLIDE_FALL := -2.0
@@ -42,6 +44,7 @@ const MOUSE_SENS := 0.0026
 const STICK_SENS := 2.4
 const SPRINT_DRAIN := 20.0
 const GLIDE_DRAIN := 3.0
+const SWIM_DRAIN := 12.0
 const STAMINA_REGEN := 22.0
 
 var rig: Dictionary = {}
@@ -63,6 +66,10 @@ var _contact_shadow_base_y := 0.045
 var _camera: Camera3D
 var _double_jump_used := false
 var _gliding := false
+var _swimming := false
+var _wading := false
+var _swim_ripple_timer := 0.0
+var _terrain_cache: Node
 var _anim_phase := 0.0
 var _idle_time := 0.0
 var _stamina_regen_hold := 0.0
@@ -107,6 +114,14 @@ func _ready() -> void:
 	# Collide with the world layer only. Layer 4 is used by pickups/waypoints;
 	# including it here made the body snag on trigger volumes.
 	collision_mask = 1
+	# Steep mountain traversal: allow climbing up to 62 deg slopes smoothly,
+	# stay snapped over crests, and maintain safe capsule margin on low-FPS frames.
+	floor_max_angle = deg_to_rad(62.0)
+	floor_snap_length = 0.45
+	floor_stop_on_slope = true
+	floor_constant_speed = true
+	safe_margin = 0.03
+	max_slides = 6
 	_spawn_origin = global_position
 	# Snap onto the actual ground, deferred: the physics space is not queryable
 	# until the body has entered the tree and a physics frame has run. The world
@@ -276,15 +291,10 @@ func _build_camera() -> void:
 
 func _update_contact_shadow() -> void:
 	## Keep the blob on the ground under her feet.
-	##
-	## She walks over terrain that changes height constantly, so a blob parented at
-	## a fixed height in her local space would sink into the ground on a crest and
-	## hover in a dip. Resolve the real surface under her and sit on it, and fade it
-	## out while she is airborne so it does not stay glued to her boots mid-jump.
 	if _contact_shadow == null:
 		return
-	_contact_shadow.visible = not Game.in_final_dungeon
-	if Game.in_final_dungeon:
+	_contact_shadow.visible = not Game.in_final_dungeon and not _swimming
+	if Game.in_final_dungeon or _swimming:
 		return
 	var terr := _terrain()
 	if terr == null or not terr.has_method("surface_height_at"):
@@ -466,7 +476,7 @@ func _snap_to_ground(at: Vector3) -> void:
 	# Final authority: never end up under the terrain, whatever the ray said.
 	var terrain := _terrain()
 	if terrain != null:
-		var ground_y: float = terrain.get_height_at(best.x, best.z)
+		var ground_y: float = float(terrain.call("surface_height_at", best.x, best.z)) if terrain.has_method("surface_height_at") else float(terrain.call("get_height_at", best.x, best.z))
 		if best.y < ground_y + SPAWN_CLEARANCE:
 			best.y = ground_y + SPAWN_CLEARANCE
 
@@ -474,35 +484,29 @@ func _snap_to_ground(at: Vector3) -> void:
 
 
 func _guard_world_bounds() -> void:
-	## Hard safety floor. The terrain is a 900 m concave mesh and the player is a
-	## capsule on it; if a single frame ever resolves badly (spawning inside the
-	## mesh, a stutter clipping the body through a seam, a device dropping a
-	## physics tick) the body would otherwise fall out of the world forever.
-	##
-	## This runs every physics frame and is deliberately cheap: one analytic
-	## height lookup with no physics query. Being lifted a little happens
-	## invisibly; falling for 60 seconds does not.
-	if Game.in_final_dungeon:
+	## Exact 4 m surface floor safety guard without skyward teleports.
+	if Game.in_final_dungeon or global_position.y >= 400.0:
 		return
 	var terrain := _terrain()
 	if terrain == null:
 		return
-	const FLOOR_FORGIVENESS := 2.5
-	var ground_y: float = terrain.get_height_at(global_position.x, global_position.z)
+	const FLOOR_FORGIVENESS := 0.12
+	var ground_y: float = float(terrain.call("surface_height_at", global_position.x, global_position.z)) if terrain.has_method("surface_height_at") else float(terrain.call("get_height_at", global_position.x, global_position.z))
 	if global_position.y < ground_y - FLOOR_FORGIVENESS:
-		global_position.y = ground_y + SPAWN_CLEARANCE
+		global_position.y = ground_y + 0.02
 		velocity.y = maxf(velocity.y, 0.0)
-		_gliding = false
 		_diving = false
 
 
 func _terrain() -> Node:
-	## The terrain generator lives as a sibling of the player under World.
+	if _terrain_cache != null and is_instance_valid(_terrain_cache):
+		return _terrain_cache
 	var parent := get_parent()
 	if parent == null:
 		return null
 	var t := parent.get_node_or_null("Terrain")
 	if t != null and t.has_method("get_height_at"):
+		_terrain_cache = t
 		return t
 	return null
 
@@ -514,6 +518,8 @@ func _on_respawn() -> void:
 	# again and the player loops forever at the bottom of the map.
 	_snap_to_ground(target)
 	_gliding = false
+	_swimming = false
+	_wading = false
 
 
 func _on_game_won() -> void:
@@ -578,13 +584,13 @@ func combat_action(action: String) -> void:
 		return
 	match action:
 		"attack":
-			if _gliding or not is_on_floor():
+			if _gliding or (not is_on_floor() and not _swimming):
 				_gliding = false
 				if not _diving:
 					_plunge_start_y = global_position.y
 				_diving = true
 				velocity.y = -32.0
-			else:
+			elif not _swimming:
 				_do_attack()
 		"dodge":
 			_dodge()
@@ -648,8 +654,36 @@ func _physics_process(delta: float) -> void:
 		if _gliding:
 			_gliding = false
 
-	# --- gravity + glide --------------------------------------------------
-	if not on_floor:
+	# --- water detection (wading vs deep swimming) -------------------------
+	var prev_swimming := _swimming
+	_swimming = false
+	_wading = false
+	var water_y := Game.water_level + 0.35
+	var water_bed_y := -9999.0
+	var basin_depth := 0.0
+	if not Game.in_final_dungeon and global_position.y < 400.0:
+		var terrain := _terrain()
+		if terrain != null:
+			if terrain.has_method("water_surface_height"):
+				water_y = float(terrain.call("water_surface_height"))
+			water_bed_y = float(terrain.call("surface_height_at", global_position.x, global_position.z)) if terrain.has_method("surface_height_at") else float(terrain.call("get_height_at", global_position.x, global_position.z))
+			basin_depth = water_y - water_bed_y
+			var submersion := water_y - global_position.y
+			if basin_depth >= 1.15 and submersion >= 0.92:
+				_swimming = true
+				_gliding = false
+				_diving = false
+				_double_jump_used = false
+				if not prev_swimming:
+					FX.ring_burst(get_parent(), Vector3(global_position.x, water_y + 0.03, global_position.z), Color(0.75, 0.95, 1.0), 1.15)
+			elif basin_depth >= 0.14 and submersion >= 0.12:
+				_wading = true
+
+	# --- gravity + glide + buoyancy --------------------------------------
+	if _swimming:
+		var target_swim_y := water_y - 1.12
+		velocity.y = clampf((target_swim_y - global_position.y) * 9.0, -5.0, 6.5)
+	elif not on_floor:
 		var g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity")) * GRAVITY_SCALE
 		velocity.y -= g * delta
 		if _gliding:
@@ -657,9 +691,16 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = maxf(velocity.y, -34.0)
 
-	# --- jump / glide -----------------------------------------------------
+	# --- jump / glide / swim-exit ----------------------------------------
 	if Input.is_action_just_pressed("jump"):
-		if on_floor:
+		if _swimming:
+			if basin_depth < 1.95:
+				_swimming = false
+				velocity.y = JUMP_VELOCITY * 0.92
+				FX.ring_burst(get_parent(), Vector3(global_position.x, water_y + 0.03, global_position.z), Color(0.80, 0.96, 1.0), 1.0)
+			else:
+				velocity.y = 3.2
+		elif on_floor:
 			velocity.y = JUMP_VELOCITY
 			FX.dust_puff(get_parent(), global_position, Color(0.92, 0.96, 1.0, 0.6))
 		elif not _double_jump_used and not _gliding:
@@ -670,7 +711,7 @@ func _physics_process(delta: float) -> void:
 			_gliding = true
 
 	# Hold jump in the air to open the wings.
-	if not on_floor and not _gliding and Input.is_action_pressed("jump") and velocity.y < -3.0 and not _double_jump_used:
+	if not on_floor and not _swimming and not _gliding and Input.is_action_pressed("jump") and velocity.y < -3.0 and not _double_jump_used:
 		_gliding = true
 
 	if _diving and on_floor:
@@ -680,7 +721,19 @@ func _physics_process(delta: float) -> void:
 	# --- movement ---------------------------------------------------------
 	var sprinting := false
 	var speed := WALK_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
-	if _gliding:
+	if _swimming:
+		sprinting = Input.is_action_pressed("sprint") and input_dir.length() > 0.1
+		if sprinting and Game.stamina > 0.5:
+			speed = FAST_SWIM_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
+			Game.drain_stamina(SWIM_DRAIN * delta)
+			_stamina_regen_hold = 0.9
+		else:
+			sprinting = false
+			speed = (SWIM_SPEED if Game.stamina > 0.5 else SWIM_SPEED * 0.6) * Game.speed_buff_mult * Game.companion_speed_bonus()
+			_stamina_regen_hold = maxf(0.0, _stamina_regen_hold - delta)
+			if _stamina_regen_hold <= 0.0 and Game.stamina < Game.MAX_STAMINA:
+				Game.add_stamina(STAMINA_REGEN * 0.45 * delta)
+	elif _gliding:
 		speed = GLIDE_SPEED * Game.speed_buff_mult * Game.companion_speed_bonus()
 		if Game.stamina > 0.0:
 			Game.drain_stamina(GLIDE_DRAIN * delta)
@@ -698,13 +751,15 @@ func _physics_process(delta: float) -> void:
 			_stamina_regen_hold = maxf(0.0, _stamina_regen_hold - delta)
 			if _stamina_regen_hold <= 0.0 and Game.stamina < Game.MAX_STAMINA:
 				Game.add_stamina(STAMINA_REGEN * delta)
+		if _wading:
+			speed *= 0.88
 
 	var cam_basis := Basis.from_euler(Vector3(0, _yaw, 0))
 	var move := (cam_basis * Vector3(input_dir.x, 0.0, input_dir.y))
 	if move.length() > 1.0:
 		move = move.normalized()
 
-	var accel := 18.0 if on_floor else (5.0 if _gliding else 3.2)
+	var accel := 18.0 if on_floor else (9.5 if _swimming else (5.0 if _gliding else 3.2))
 	if move.length() > 0.02:
 		velocity.x = move_toward(velocity.x, move.x * speed, accel * delta * speed)
 		velocity.z = move_toward(velocity.z, move.z * speed, accel * delta * speed)
@@ -713,11 +768,11 @@ func _physics_process(delta: float) -> void:
 		if vis != null:
 			vis.rotation.y = lerp_angle(vis.rotation.y, target_face, TURN_SPEED * delta)
 	else:
-		var drag := 20.0 if on_floor else 1.4
+		var drag := 20.0 if on_floor else (8.0 if _swimming else 1.4)
 		velocity.x = move_toward(velocity.x, 0.0, drag * delta * speed)
 		velocity.z = move_toward(velocity.z, 0.0, drag * delta * speed)
 
-	if _dodge_time > 0.0:
+	if _dodge_time > 0.0 and not _swimming:
 		velocity.x = _dodge_direction.x * 13.0
 		velocity.z = _dodge_direction.z * 13.0
 	move_and_slide()
@@ -730,11 +785,19 @@ func _physics_process(delta: float) -> void:
 	elif not Game.in_final_dungeon and global_position.y < -60.0:
 		_on_respawn()
 
-	_update_animation(delta, Vector2(velocity.x, velocity.z).length(), on_floor, sprinting)
+	var horiz_speed := Vector2(velocity.x, velocity.z).length()
+	_update_animation(delta, horiz_speed, on_floor, sprinting)
+
+	# Water ripples while swimming or wading.
+	if (_swimming or _wading) and horiz_speed > 0.5:
+		_swim_ripple_timer -= delta
+		if _swim_ripple_timer <= 0.0:
+			_swim_ripple_timer = 0.42 if _swimming else 0.52
+			FX.ring_burst(get_parent(), Vector3(global_position.x, water_y + 0.03, global_position.z), Color(0.76, 0.96, 1.0), 0.72)
 
 	# Elemental trail while sprinting/gliding.
 	_trail_timer -= delta
-	if _trail_timer <= 0.0 and (sprinting or _gliding):
+	if _trail_timer <= 0.0 and (sprinting or _gliding) and not _swimming:
 		_trail_timer = 0.22 if sprinting else 0.14
 		FX.sparkle(get_parent(), global_position + Vector3(0, 0.9, 0), Game.character()["color"])
 
@@ -776,6 +839,32 @@ func _update_animation(delta: float, speed: float, on_floor: bool, sprinting: bo
 		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.35, 8.0 * delta)
 		leg_r.rotation.x = lerpf(leg_r.rotation.x, -0.15, 8.0 * delta)
 		torso.rotation.x = lerpf(torso.rotation.x, 0.18, 8.0 * delta)
+		return
+
+	if _swimming:
+		var swim_rate := 7.2 if sprinting else 5.2
+		_anim_phase += delta * swim_rate
+		var moving := speed > 0.4
+		var stroke := sin(_anim_phase)
+		var kick := cos(_anim_phase * 2.0)
+		if moving:
+			torso.rotation.x = lerpf(torso.rotation.x, 0.85, 8.0 * delta)
+			torso.position.y = lerpf(torso.position.y, 0.06 + sin(_anim_phase * 2.0) * 0.04, 8.0 * delta)
+			arm_l.rotation.x = lerpf(arm_l.rotation.x, -1.6 + stroke * 0.9, 10.0 * delta)
+			arm_r.rotation.x = lerpf(arm_r.rotation.x, -1.6 - stroke * 0.9, 10.0 * delta)
+			arm_l.rotation.z = lerpf(arm_l.rotation.z, 0.45 + cos(_anim_phase) * 0.35, 10.0 * delta)
+			arm_r.rotation.z = lerpf(arm_r.rotation.z, -0.45 - cos(_anim_phase) * 0.35, 10.0 * delta)
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.45 + kick * 0.45, 10.0 * delta)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.45 - kick * 0.45, 10.0 * delta)
+		else:
+			torso.rotation.x = lerpf(torso.rotation.x, 0.12, 6.0 * delta)
+			torso.position.y = lerpf(torso.position.y, sin(_anim_phase * 0.65) * 0.05, 6.0 * delta)
+			arm_l.rotation.x = lerpf(arm_l.rotation.x, -0.35 + stroke * 0.28, 7.0 * delta)
+			arm_r.rotation.x = lerpf(arm_r.rotation.x, -0.35 - stroke * 0.28, 7.0 * delta)
+			arm_l.rotation.z = lerpf(arm_l.rotation.z, 0.65, 7.0 * delta)
+			arm_r.rotation.z = lerpf(arm_r.rotation.z, -0.65, 7.0 * delta)
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, kick * 0.28, 7.0 * delta)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x, -kick * 0.28, 7.0 * delta)
 		return
 
 	if not on_floor:

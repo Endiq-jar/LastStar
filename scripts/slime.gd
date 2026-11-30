@@ -48,6 +48,7 @@ var _core: MeshInstance3D
 ## The body mesh, kept so an element change can re-point its material without
 ## having to guess which child is which by radius.
 var _body_mesh: MeshInstance3D
+var _body_lod_mesh: MeshInstance3D
 var _body_mat: ShaderMaterial
 var _core_mat: StandardMaterial3D
 var _time := 0.0
@@ -93,16 +94,28 @@ func _build() -> void:
 	# knee-high blob.
 	var body := MeshInstance3D.new()
 	body.mesh = _shared_sphere("body", 0.40, 0.64, 16, 10)
+	body.visibility_range_end = 28.0
 	_body_mesh = body
 	_body_mat = _body_material(element)
 	body.material_override = _body_mat
 	body.position.y = 0.40
 	_mesh_root.add_child(body)
 
+	var body_lod := MeshInstance3D.new()
+	body_lod.mesh = _shared_sphere("body_lod", 0.40, 0.64, 8, 5)
+	_body_lod_mesh = body_lod
+	body_lod.material_override = _body_mat
+	body_lod.position.y = 0.40
+	body_lod.visibility_range_begin = 26.0
+	body_lod.visibility_range_end = 140.0
+	body_lod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mesh_root.add_child(body_lod)
+
 	var outline := MeshInstance3D.new()
 	outline.mesh = _shared_sphere("outline", 0.412, 0.66, 16, 10)
 	outline.material_override = _outline_material()
 	outline.position.y = 0.40
+	outline.visibility_range_end = 28.0
 	_mesh_root.add_child(outline)
 
 	_core = MeshInstance3D.new()
@@ -110,6 +123,7 @@ func _build() -> void:
 	_core_mat = _core_material(element)
 	_core.material_override = _core_mat
 	_core.position = Vector3(0, 0.42, -0.22)
+	_core.visibility_range_end = 55.0
 	_mesh_root.add_child(_core)
 
 	# Two glowing eyes.
@@ -118,6 +132,7 @@ func _build() -> void:
 		eye.mesh = _shared_quad("eye", Vector2(0.062, 0.085))
 		eye.material_override = _eye_material()
 		eye.position = Vector3(0.115 * side, 0.50, -0.365)
+		eye.visibility_range_end = 28.0
 		_mesh_root.add_child(eye)
 
 	# No per-slime OmniLight3D.
@@ -214,6 +229,8 @@ func _apply_element() -> void:
 	_core_mat = _core_material(element)
 	if _body_mesh != null and is_instance_valid(_body_mesh):
 		_body_mesh.material_override = _body_mat
+	if _body_lod_mesh != null and is_instance_valid(_body_lod_mesh):
+		_body_lod_mesh.material_override = _body_mat
 	if _core != null and is_instance_valid(_core):
 		_core.material_override = _core_mat
 
@@ -389,8 +406,8 @@ func _clamp_to_terrain_floor() -> void:
 		return
 	if _terrain == null or not is_instance_valid(_terrain):
 		_terrain = get_tree().get_first_node_in_group("terrain")
-	if _terrain != null and is_instance_valid(_terrain) and _terrain.has_method("get_height_at"):
-		var floor_y: float = float(_terrain.call("get_height_at", global_position.x, global_position.z))
+	if _terrain != null and is_instance_valid(_terrain):
+		var floor_y: float = float(_terrain.call("surface_height_at", global_position.x, global_position.z)) if _terrain.has_method("surface_height_at") else float(_terrain.call("get_height_at", global_position.x, global_position.z))
 		if global_position.y < floor_y:
 			global_position.y = floor_y
 			velocity.y = 0.0

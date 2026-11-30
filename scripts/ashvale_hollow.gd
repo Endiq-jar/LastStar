@@ -46,6 +46,24 @@ func setup(world: Node3D, actor: CharacterBody3D, center: Vector2, which: String
 	position = entrance
 	var door := DOOR.instantiate() as Node3D
 	add_child(door)
+	var door_body := StaticBody3D.new()
+	door_body.name = "EntranceJambs"
+	door_body.collision_layer = 1
+	door_body.collision_mask = 0
+	for sx in [-1.55, 1.55]:
+		var jamb := CollisionShape3D.new()
+		var jbox := BoxShape3D.new()
+		jbox.size = Vector3(1.1, 3.6, 1.0)
+		jamb.shape = jbox
+		jamb.position = Vector3(sx, 1.8, 0.0)
+		door_body.add_child(jamb)
+	var top_col := CollisionShape3D.new()
+	var tbox := BoxShape3D.new()
+	tbox.size = Vector3(4.2, 0.9, 1.0)
+	top_col.shape = tbox
+	top_col.position = Vector3(0.0, 3.55, 0.0)
+	door_body.add_child(top_col)
+	add_child(door_body)
 	var label := Label3D.new()
 	var title := str(_optional_entry["name"]) if not _optional_entry.is_empty() else (str(_story_entry.get("name", "")) if not _story_entry.is_empty() else ("SUNCREST ROOST" if dungeon_id == "roost" else ("MEMORY VAULT" if dungeon_id == "vault" else "ASHVALE HOLLOW")))
 	var tier: int = Game.hollow_tier(which)

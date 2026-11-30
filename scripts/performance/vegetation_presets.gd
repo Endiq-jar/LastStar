@@ -55,7 +55,7 @@ static func species() -> Array:
 		# Low-density batched conifers are streamed only in snow and taiga.
 		{"name": "northern_pines", "model": "tree_pine_1", "density": 0.006,
 			"hmin": 1.5, "hmax": 2.8, "wind": 0.04, "tint": Color(0.83, 0.90, 0.88),
-			"slope": 0.55, "radius": 4, "biomes": ["snow", "taiga"]},
+			"slope": 0.55, "radius": 4, "biomes": ["snow", "taiga"], "solid": true},
 		# Border grass is a detail layer now, not ground cover.
 		#
 		# At 0.55/m2 across a 104 m radius that is ~18 000 instances of a 64
@@ -103,5 +103,5 @@ static func species() -> Array:
 		# the lit faces in the same value band as the terrain's rock band.
 		{"name": "rocks", "model": "rock_4", "density": 0.010,
 			"hmin": 1.50, "hmax": 3.00, "wind": 0.0, "tint": Color(0.62, 0.64, 0.68),
-			"slope": 0.85, "radius": 2},
+			"slope": 0.85, "radius": 2, "solid": true},
 	]

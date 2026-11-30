@@ -72,6 +72,7 @@ signal chunk_built(count: int)
 var _terrain: Node
 var _player: Node3D
 var _chunks: Dictionary = {}       ## Vector2i -> MultiMeshInstance3D
+var _chunk_pool: Array[MultiMeshInstance3D] = []
 var _pending: Array[Vector2i] = []
 var _blade_mesh: Mesh
 var _material: ShaderMaterial
@@ -79,6 +80,16 @@ var _last_center := Vector2i(9999, 9999)
 var _last_camera_forward := Vector2.ZERO
 var _camera_check := 0.0
 var _build_budget := 1             ## chunks built per frame, to avoid hitches
+var _rng := RandomNumberGenerator.new()
+var _made: Array[Transform3D] = []
+var _n_xs := PackedFloat32Array()
+var _n_zs := PackedFloat32Array()
+var _n_hs := PackedFloat32Array()
+var _n_slopes := PackedFloat32Array()
+var _n_blocked := PackedInt32Array()
+var _n_s2s := PackedFloat32Array()
+var _n_yaws := PackedFloat32Array()
+var _n_tilts := PackedFloat32Array()
 ## Multiplies every tier's instance count. This is the real density control.
 ##
 ## set_density_scale() used to write _build_budget and nothing else, so the
@@ -221,6 +232,17 @@ func _tier_for_chunk(key: Vector2i, center: Vector2i) -> int:
 	return 0 if dist <= 1.5 else (1 if dist <= 3.0 else 2)
 
 
+func _recycle_chunk(node: MultiMeshInstance3D) -> void:
+	if not is_instance_valid(node):
+		return
+	if node.get_parent() == self:
+		remove_child(node)
+	if _chunk_pool.size() < 32:
+		_chunk_pool.append(node)
+	else:
+		node.queue_free()
+
+
 func _queue_around(center: Vector2i) -> void:
 	# A chunk's density is selected when it is built. When the player moves,
 	# replace batches that crossed a density boundary, including far -> near.
@@ -228,8 +250,7 @@ func _queue_around(center: Vector2i) -> void:
 		var d: Vector2i = key - center
 		var node: MultiMeshInstance3D = _chunks[key]
 		if Vector2(d).length() > float(VIEW_CHUNKS) + 1.5 or int(node.get_meta("grass_tier", -1)) != _tier_for_chunk(key, center):
-			if is_instance_valid(node):
-				node.queue_free()
+			_recycle_chunk(node)
 			_chunks.erase(key)
 	_pending.clear()
 	for dz in range(-VIEW_CHUNKS, VIEW_CHUNKS + 1):
@@ -292,27 +313,24 @@ func _build_chunk(key: Vector2i) -> void:
 	elif dist <= 3.0:
 		count = BLADES_MID
 
-	var rng := RandomNumberGenerator.new()
 	# Deterministic per chunk: the meadow looks the same every time you return.
-	rng.seed = hash(Vector2i(key.x * 73856093, key.y * 19349663))
+	_rng.seed = hash(Vector2i(key.x * 73856093, key.y * 19349663))
 
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = _blade_mesh
-	var xform := Transform3D()
-	# Fill first into an array, then set instance_count once: shrinking a live
-	# MultiMesh is cheap, growing it reallocates the buffer.
-	var made: Array[Transform3D] = []
+	var mmi: MultiMeshInstance3D
+	var multimesh: MultiMesh
+	if not _chunk_pool.is_empty():
+		mmi = _chunk_pool.pop_back()
+		multimesh = mmi.multimesh
+	else:
+		multimesh = MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.mesh = _blade_mesh
+		mmi = MultiMeshInstance3D.new()
+		mmi.multimesh = multimesh
+	_made.clear()
 	var origin_x := float(key.x) * CHUNK_SIZE
 	var origin_z := float(key.y) * CHUNK_SIZE
-	# Taller blades further away hide the reduced density without turning the
-	# mid ring into reeds.
-	# Capped lower than it was (0.22 -> 0.14): the far tiers are down to 220
-	# cards a chunk, and stretching those by a fifth was the last version's way
-	# of hiding it, which turns the outer ring into reeds.
 	var height_scale := 1.0 + clampf(float(dist) * 0.030, 0.0, 0.14)
-	# Keep the original static tuft in meadows; thin it on snow, tidal flats
-	# and dry savanna instead of painting a new or animated grass asset.
 	var biome_density := 1.0
 	if _terrain.has_method("biome_at"):
 		var biome: String = _terrain.biome_at(origin_x + CHUNK_SIZE * 0.5, origin_z + CHUNK_SIZE * 0.5)
@@ -323,49 +341,34 @@ func _build_chunk(key: Vector2i) -> void:
 			"taiga": biome_density = 0.40
 			"fantasy": biome_density = 0.45
 	count = maxi(1, int(round(float(count) * _density * biome_density)))
-	# Placement is a jittered grid, not random points and not tufts.
-	#
-	# Two earlier versions of this loop, and why both were wrong at carpet density:
-	#
-	#   * Independent uniform random points, which is a Poisson process: clumpy by
-	#     nature, with patches of bare ground between clumps that no amount of
-	#     instance count removes (it only shrinks them).
-	#   * Tuft centres with 3-7 cards clustered on each, which multiplies that
-	#     clumpiness on purpose. It was the right call at 2.2 cards/m2, where the
-	#     job was to make a sparse scatter look intentional; at 9 cards/m2 the job
-	#     is the opposite - cover the ground evenly - and clustering makes the
-	#     coverage worse while *also* throwing away most of the cards, because a
-	#     tuft whose centre lands in water loses all of its cards instead of one.
-	#
-	# A jittered grid is the standard answer: one candidate per cell, displaced by
-	# less than half a cell, which covers the ground evenly and still has no
-	# visible rows. Each card is independent, so a rejection costs one card.
 	var per_side := maxi(1, int(ceil(sqrt(float(count)))))
 	var cell := CHUNK_SIZE / float(per_side)
 	var total := per_side * per_side
 	if NativeBridge.is_available() and total > 0:
-		var xs := PackedFloat32Array()
-		var zs := PackedFloat32Array()
-		var hs := PackedFloat32Array()
-		var slopes := PackedFloat32Array()
-		var blocked := PackedInt32Array()
-		var s2s := PackedFloat32Array()
-		var yaws := PackedFloat32Array()
-		var tilts := PackedFloat32Array()
-		xs.resize(total)
-		zs.resize(total)
-		hs.resize(total)
-		slopes.resize(total)
-		blocked.resize(total)
-		s2s.resize(total)
-		yaws.resize(total)
-		tilts.resize(total)
+		if _n_xs.size() < total:
+			_n_xs.resize(total)
+			_n_zs.resize(total)
+			_n_hs.resize(total)
+			_n_slopes.resize(total)
+			_n_blocked.resize(total)
+			_n_s2s.resize(total)
+			_n_yaws.resize(total)
+			_n_tilts.resize(total)
+		var xs := _n_xs.slice(0, total) if _n_xs.size() > total else _n_xs
+		var zs := _n_zs.slice(0, total) if _n_zs.size() > total else _n_zs
+		var hs := _n_hs.slice(0, total) if _n_hs.size() > total else _n_hs
+		var slopes := _n_slopes.slice(0, total) if _n_slopes.size() > total else _n_slopes
+		var blocked := _n_blocked.slice(0, total) if _n_blocked.size() > total else _n_blocked
+		var s2s := _n_s2s.slice(0, total) if _n_s2s.size() > total else _n_s2s
+		var yaws := _n_yaws.slice(0, total) if _n_yaws.size() > total else _n_yaws
+		var tilts := _n_tilts.slice(0, total) if _n_tilts.size() > total else _n_tilts
+		blocked.fill(0)
 		var idx := 0
 		for gz in range(per_side):
 			for gx in range(per_side):
 				_tried += 1
-				var x := origin_x + (float(gx) + rng.randf()) * cell
-				var z := origin_z + (float(gz) + rng.randf()) * cell
+				var x := origin_x + (float(gx) + _rng.randf()) * cell
+				var z := origin_z + (float(gz) + _rng.randf()) * cell
 				var is_blk: bool = (_terrain.has_method("is_path") and bool(_terrain.is_path(x, z))) \
 					or (_terrain.has_method("is_village_ground") and bool(_terrain.is_village_ground(x, z)))
 				var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
@@ -384,9 +387,9 @@ func _build_chunk(key: Vector2i) -> void:
 				zs[idx] = z
 				hs[idx] = h
 				slopes[idx] = slp
-				s2s[idx] = rng.randf_range(0.80, 1.20) * height_scale
-				yaws[idx] = rng.randf() * TAU
-				tilts[idx] = rng.randf_range(-0.10, 0.10)
+				s2s[idx] = _rng.randf_range(0.80, 1.20) * height_scale
+				yaws[idx] = _rng.randf() * TAU
+				tilts[idx] = _rng.randf_range(-0.10, 0.10)
 				idx += 1
 		var kept := NativeBridge.filter_grass_candidates(xs, zs, hs, slopes, blocked, SEA_MARGIN)
 		for k in kept:
@@ -396,59 +399,42 @@ func _build_chunk(key: Vector2i) -> void:
 			var basis := Basis(Vector3.UP, yaw)
 			basis = basis * Basis(Vector3(cos(yaw), 0.0, sin(yaw)), tilt)
 			basis = basis.scaled(Vector3(s2, s2, s2))
-			made.append(Transform3D(basis, Vector3(xs[k], hs[k] - 0.02, zs[k])))
+			_made.append(Transform3D(basis, Vector3(xs[k], hs[k] - 0.02, zs[k])))
 	else:
 		for gz in range(per_side):
 			for gx in range(per_side):
 				_tried += 1
-				var x := origin_x + (float(gx) + rng.randf()) * cell
-				var z := origin_z + (float(gz) + rng.randf()) * cell
+				var x := origin_x + (float(gx) + _rng.randf()) * cell
+				var z := origin_z + (float(gz) + _rng.randf()) * cell
 				if (_terrain.has_method("is_path") and _terrain.is_path(x, z)) or (_terrain.has_method("is_village_ground") and _terrain.is_village_ground(x, z)):
 					continue
-				# surface_height_at(), not get_height_at(): the grass has to sit on the
-				# bumpy mesh the camera actually sees, not on the smooth analytic field
-				# the collision uses. Those differ by up to the sagitta of a 3 m triangle,
-				# which is exactly enough for a tuft to hover with air under it.
 				var h: float = _terrain.surface_height_at(x, z) if _terrain.has_method("surface_height_at") \
 					else _terrain.get_height_at(x, z)
-				# Grass grows on gentle ground above the shoreline, not on cliffs and
-				# not on the high rock/snow bands. 92 m is where the terrain shader's
-				# own rock blend takes over, so the two agree instead of leaving a gap.
 				if h > 92.0:
 					_rej_height += 1
 					continue
-				# 0.78 (~38 degrees) keeps blades off cliffs and scree without
-				# stopping the meadow wherever the ground starts to rise.
 				if _terrain.get_slope_at(x, z) > 0.78:
 					_rej_slope += 1
 					continue
-				# Actual water, not a circle around it, plus a dry margin so blades do
-				# not poke through the surface.
 				if _terrain.is_underwater(x, z) or h < SEA_MARGIN:
 					_rej_water += 1
 					continue
-				# Every card is the same size and the same kind of card, so the only
-				# variation is height, yaw and a small tilt. No per-cluster bias: at
-				# this density the field is read as a surface, and any per-cluster
-				# structure in it reads as polka dots.
-				var s2 := rng.randf_range(0.80, 1.20) * height_scale
-				var yaw := rng.randf() * TAU
-				var tilt := rng.randf_range(-0.10, 0.10)
+				var s2 := _rng.randf_range(0.80, 1.20) * height_scale
+				var yaw := _rng.randf() * TAU
+				var tilt := _rng.randf_range(-0.10, 0.10)
 				var basis := Basis(Vector3.UP, yaw)
 				basis = basis * Basis(Vector3(cos(yaw), 0.0, sin(yaw)), tilt)
 				basis = basis.scaled(Vector3(s2, s2, s2))
-				# The card's origin is at its root, so it goes straight on the ground.
-				# The 2 cm sink hides the seam where the lowest blades meet the terrain.
-				made.append(Transform3D(basis, Vector3(x, h - 0.02, z)))
-	if made.is_empty():
+				_made.append(Transform3D(basis, Vector3(x, h - 0.02, z)))
+	if _made.is_empty():
+		_recycle_chunk(mmi)
 		return
-	multimesh.instance_count = made.size()
-	for i in range(made.size()):
-		multimesh.set_instance_transform(i, made[i])
+	multimesh.mesh = _blade_mesh
+	multimesh.instance_count = _made.size()
+	for i in range(_made.size()):
+		multimesh.set_instance_transform(i, _made[i])
 
-	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "Grass_%d_%d" % [key.x, key.y]
-	mmi.multimesh = multimesh
 	mmi.set_meta("grass_tier", tier)
 	if _material != null:
 		_push_view_params()
@@ -457,7 +443,7 @@ func _build_chunk(key: Vector2i) -> void:
 	mmi.visibility_range_end = 150.0
 	add_child(mmi)
 	_chunks[key] = mmi
-	chunk_built.emit(made.size())
+	chunk_built.emit(_made.size())
 
 
 func _push_view_params() -> void:
@@ -616,9 +602,7 @@ func focus_at(point: Vector3) -> void:
 	var center := _chunk_of(point)
 	_last_center = center
 	for key in _chunks.keys():
-		var node: MultiMeshInstance3D = _chunks[key]
-		if is_instance_valid(node):
-			node.queue_free()
+		_recycle_chunk(_chunks[key])
 	_chunks.clear()
 	_pending.clear()
 	_queue_around(center)
@@ -636,8 +620,7 @@ func set_density_scale(scale: float) -> void:
 	_density = scale
 	if _player != null:
 		for node in _chunks.values():
-			if is_instance_valid(node):
-				node.queue_free()
+			_recycle_chunk(node)
 		_chunks.clear()
 		_last_center = _chunk_of(_player.global_position)
 		_queue_around(_last_center)

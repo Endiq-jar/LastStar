@@ -49,12 +49,16 @@ const TREE_SCALE_MAX := 3.2
 const PINE_SCALE_MIN := 1.7
 const PINE_SCALE_MAX := 2.9
 
-## Distance culling for the heavy scatter groups (see _process).
+## Distance culling & collider streaming for scatter groups.
 var _scatter_roots: Array[Node3D] = []
-## StaticBody3D trunks, tracked separately: they are physics objects, not draw
-## calls, and _rebuild() has to free them or every quality change leaks a whole
-## forest of collision shapes.
+var _lod_entries: Array[Dictionary] = []
+## Spatial collision cells (~100 m tiles), tracked cleanly so _rebuild() frees
+## everything and GodotPhysics3D only checks cells near the player.
 var _collision_bodies: Array[Node3D] = []
+var _cell_bodies: Dictionary = {}
+var _last_collider_pos := Vector2(1e9, 1e9)
+var _last_lod_pos := Vector2(1e9, 1e9)
+var _player_ref: Node3D
 ## Fraction of the scatter that is actually instantiated, set by the quality
 ## tier. The spawner used to build the full count and the tier then hid the whole
 ## node - see World.apply_quality, which no longer does that.
@@ -62,6 +66,11 @@ var _detail := 1.0
 
 
 var _built := false
+
+
+const COLLIDER_CELL := 100.0
+const COLLIDER_ACTIVE_RADIUS := 210.0
+const LOD_SWITCH_RADIUS := 135.0
 
 
 ## Called by the quality tuner. Safe to call before OR after the scatter exists:
@@ -92,6 +101,50 @@ func _ready() -> void:
 	_built = true
 
 
+func _process(_delta: float) -> void:
+	if not _built:
+		return
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var found := get_tree().get_first_node_in_group("player")
+		if found is Node3D:
+			_player_ref = found as Node3D
+	if _player_ref == null:
+		return
+	var p := Vector2(_player_ref.global_position.x, _player_ref.global_position.z)
+	if p.distance_squared_to(_last_collider_pos) > 784.0:
+		_last_collider_pos = p
+		_refresh_colliders(p)
+	if p.distance_squared_to(_last_lod_pos) > 625.0:
+		_last_lod_pos = p
+		_refresh_lods(p)
+
+
+func _refresh_colliders(p: Vector2) -> void:
+	var r2 := COLLIDER_ACTIVE_RADIUS * COLLIDER_ACTIVE_RADIUS
+	for key in _cell_bodies:
+		var body: StaticBody3D = _cell_bodies[key]
+		if not is_instance_valid(body):
+			continue
+		var k: Vector2i = key
+		var center := Vector2((float(k.x) + 0.5) * COLLIDER_CELL, (float(k.y) + 0.5) * COLLIDER_CELL)
+		body.collision_layer = 1 if center.distance_squared_to(p) <= r2 else 0
+
+
+func _refresh_lods(p: Vector2) -> void:
+	var lod_r2 := LOD_SWITCH_RADIUS * LOD_SWITCH_RADIUS
+	for entry in _lod_entries:
+		var mmi: MultiMeshInstance3D = entry["mmi"]
+		if not is_instance_valid(mmi) or mmi.multimesh == null:
+			continue
+		var c: Vector2 = entry["center"]
+		var near := c.distance_squared_to(p) <= lod_r2
+		var want: Mesh = entry["near"] if near else entry["far"]
+		if mmi.multimesh.mesh != want and want != null:
+			mmi.multimesh.mesh = want
+		if bool(entry["shadow"]):
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 ## Drop every scatter root and build again at the current detail level. Only
 ## used when the quality tier changes after the world is already standing.
 func _rebuild() -> void:
@@ -102,11 +155,15 @@ func _rebuild() -> void:
 			if root.get_parent() == self: remove_child(root)
 			root.queue_free()
 	_scatter_roots.clear()
+	_lod_entries.clear()
 	for body in _collision_bodies:
 		if is_instance_valid(body):
 			if body.get_parent() == self: remove_child(body)
 			body.queue_free()
 	_collision_bodies.clear()
+	_cell_bodies.clear()
+	_last_collider_pos = Vector2(1e9, 1e9)
+	_last_lod_pos = Vector2(1e9, 1e9)
 	var terrain := get_node_or_null(terrain_path)
 	if terrain == null or not terrain.has_method("get_height_at"):
 		return
@@ -122,6 +179,15 @@ func _spawn_all(terrain: Node) -> void:
 	_spawn_fallen_logs(terrain)
 	_spawn_stumps(terrain)
 	_spawn_pebbles(terrain)
+	var start_pos := Vector2.ZERO
+	var found := get_tree().get_first_node_in_group("player")
+	if found is Node3D:
+		_player_ref = found as Node3D
+		start_pos = Vector2(_player_ref.global_position.x, _player_ref.global_position.z)
+	_last_collider_pos = start_pos
+	_last_lod_pos = start_pos
+	_refresh_colliders(start_pos)
+	_refresh_lods(start_pos)
 
 
 func _pick(terrain: Node, rng: RandomNumberGenerator, min_h: float, max_h: float, max_slope: float, count: int, avoid_lake: bool = true) -> Array[Vector3]:
@@ -202,7 +268,8 @@ const SCATTER_TILE_PAD := 2.5
 
 
 func _add_multimesh(node_name: String, mesh: Mesh, mat: Material,
-		xforms: Array, cast_shadow: bool = true) -> MultiMeshInstance3D:
+		xforms: Array, cast_shadow: bool = true, lod_mesh: Mesh = null,
+		max_vis_range: float = 0.0) -> MultiMeshInstance3D:
 	# A model that failed to bake is a species with no geometry at all. Skipping
 	# it names the batch instead of letting the MultiMesh try to measure a null
 	# mesh, which is an engine error with no context in it.
@@ -242,25 +309,28 @@ func _add_multimesh(node_name: String, mesh: Mesh, mat: Material,
 		mmi.material_override = mat
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow \
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# The MultiMesh's AABB is computed from the instance transforms when it
-		# is set above, so it already bounds this tile. Padding it slightly is
-		# what stops a prop clipping out one pixel before it leaves the screen.
 		mmi.extra_cull_margin = SCATTER_TILE_PAD
-		# NOTE: still deliberately no visibility_range_* here. On a MultiMesh
-		# that range is evaluated for the whole batch, so it pops a tile out at
-		# once rather than fading distant props.
+		if max_vis_range > 0.0:
+			mmi.visibility_range_end = max_vis_range
+			mmi.visibility_range_end_margin = 12.0
 		add_child(mmi)
 		_scatter_roots.append(mmi)
+		if lod_mesh != null and lod_mesh != mesh:
+			var tv: Vector2i = t
+			var tile_center := Vector2(-SPREAD + (float(tv.x) + 0.5) * span, -SPREAD + (float(tv.y) + 0.5) * span)
+			_lod_entries.append({
+				"mmi": mmi,
+				"center": tile_center,
+				"near": mesh,
+				"far": lod_mesh,
+				"shadow": cast_shadow,
+			})
 		if first == null:
 			first = mmi
 	return first
 
 
 ## Broadleaf trees, one batch per species.
-##
-## Collision stays per tree: a StaticBody3D is a physics-space cost, not a draw
-## call, and carving the trunks out of the terrain's own collision would cost far
-## more to build and to query.
 func _spawn_round_trees(terrain: Node) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1337
@@ -273,22 +343,19 @@ func _spawn_round_trees(terrain: Node) -> void:
 	for i in range(spots.size()):
 		var kind: String = BROADLEAF[i % BROADLEAF.size()]
 		var s := rng.randf_range(TREE_SCALE_MIN, TREE_SCALE_MAX)
-		# A little non-uniform scale and a random yaw, so 170 instances of four
-		# meshes do not read as 170 copies of four meshes.
 		var basis := Basis(Vector3.UP, rng.randf() * TAU)
 		basis = basis.scaled(Vector3(s, s * rng.randf_range(0.90, 1.14), s))
 		(buckets[kind] as Array).append(Transform3D(basis, spots[i]))
-		_add_trunk_body(spots[i], s, "TreeBody_%d" % i)
+		_add_trunk_body(spots[i], s)
 	for kind in BROADLEAF:
 		var list: Array = buckets[kind]
 		if list.is_empty():
 			continue
 		_add_multimesh("Broadleaf_" + kind, NaturePack.mesh_of(kind),
-			NaturePack.material(kind), list)
+			NaturePack.material(kind), list, true, NaturePack.lod_mesh_of(kind))
 
 
-## Conifers. Two species, no collision: the original pines had none, and a pine's
-## trunk is thinner than the broadleaves' at the same height.
+## Conifers with solid trunk collision and distance LODs.
 func _spawn_pines(terrain: Node) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 515
@@ -304,16 +371,16 @@ func _spawn_pines(terrain: Node) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU)
 		basis = basis.scaled(Vector3(s, s * rng.randf_range(0.95, 1.20), s))
 		(buckets[kind] as Array).append(Transform3D(basis, spots[i]))
+		_add_trunk_body(spots[i], s * 0.85)
 	for kind in PINES:
 		var list: Array = buckets[kind]
 		if list.is_empty():
 			continue
 		_add_multimesh("Pines_" + kind, NaturePack.mesh_of(kind),
-			NaturePack.material(kind), list)
+			NaturePack.material(kind), list, true, NaturePack.lod_mesh_of(kind))
 
 
-## Bare storm-killed trees. The pack's dead tree has no foliage at all, which is
-## a silhouette nothing else in the valley provides.
+## Bare storm-killed trees.
 func _spawn_dead_trees(terrain: Node) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 8081
@@ -326,28 +393,69 @@ func _spawn_dead_trees(terrain: Node) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU)
 		basis = basis.scaled(Vector3(s, s * rng.randf_range(0.85, 1.1), s))
 		xfs.append(Transform3D(basis, spots[i]))
-		_add_trunk_body(spots[i], s, "DeadBody_%d" % i)
+		_add_trunk_body(spots[i], s)
 	_add_multimesh("DeadTrees", NaturePack.mesh_of("tree_dead"),
-		NaturePack.material("tree_dead"), xfs)
+		NaturePack.material("tree_dead"), xfs, true, NaturePack.lod_mesh_of("tree_dead"))
 
 
-## A trunk collider sized from the tree's own scale, so a sapling is not a
-## 2 m-wide post.
-func _add_trunk_body(p: Vector3, s: float, body_name: String) -> void:
+func _cell_body_for(p: Vector3) -> StaticBody3D:
+	var key := Vector2i(floori(p.x / COLLIDER_CELL), floori(p.z / COLLIDER_CELL))
+	if _cell_bodies.has(key):
+		return _cell_bodies[key]
 	var body := StaticBody3D.new()
+	body.name = "VegCell_%d_%d" % [key.x, key.y]
 	body.collision_layer = 1
 	body.collision_mask = 0
+	body.position = Vector3((float(key.x) + 0.5) * COLLIDER_CELL, 0.0, (float(key.y) + 0.5) * COLLIDER_CELL)
+	add_child(body)
+	_cell_bodies[key] = body
+	_collision_bodies.append(body)
+	return body
+
+
+## A trunk collider sized from the tree's own scale, placed into a spatial cell.
+func _add_trunk_body(p: Vector3, s: float) -> void:
+	var body := _cell_body_for(p)
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
-	shape.radius = maxf(0.20 * s, 0.26)
-	shape.height = 2.2 * s
+	shape.radius = maxf(0.22 * s, 0.28)
+	shape.height = 2.4 * s
 	col.shape = shape
-	col.position.y = 1.1 * s
+	col.position = Vector3(p.x - body.position.x, p.y + 1.15 * s, p.z - body.position.z)
 	body.add_child(col)
-	body.position = p
-	body.name = body_name
-	add_child(body)
-	_collision_bodies.append(body)
+
+
+## Boulder collider sized to rock_4 / rock_1 footprint so player cannot pass through.
+func _add_rock_body(p: Vector3, r: float, y_scale: float) -> void:
+	var body := _cell_body_for(p)
+	var col := CollisionShape3D.new()
+	var shape := SphereShape3D.new()
+	shape.radius = maxf(0.46 * r, 0.38)
+	col.shape = shape
+	col.position = Vector3(p.x - body.position.x, p.y + 0.20 * r * y_scale, p.z - body.position.z)
+	body.add_child(col)
+
+
+func _add_log_body(p: Vector3, s: float, yaw: float) -> void:
+	var body := _cell_body_for(p)
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.42 * s, 0.42 * s, 1.85 * s)
+	col.shape = shape
+	col.position = Vector3(p.x - body.position.x, p.y + 0.18 * s, p.z - body.position.z)
+	col.rotation.y = yaw
+	body.add_child(col)
+
+
+func _add_stump_body(p: Vector3, s: float) -> void:
+	var body := _cell_body_for(p)
+	var col := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = maxf(0.28 * s, 0.24)
+	shape.height = 0.85 * s
+	col.shape = shape
+	col.position = Vector3(p.x - body.position.x, p.y + 0.40 * s, p.z - body.position.z)
+	body.add_child(col)
 
 
 func _spawn_rocks(terrain: Node) -> void:
@@ -360,20 +468,21 @@ func _spawn_rocks(terrain: Node) -> void:
 	var small: Array = []
 	for p in spots:
 		var r := rng.randf_range(0.9, 2.4)
+		var ys := rng.randf_range(0.7, 1.1)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU)
 		basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.18, 0.18))
-		basis = basis.scaled(Vector3(r, r * rng.randf_range(0.7, 1.1), r * rng.randf_range(0.85, 1.2)))
-		# Sunk a little into the ground: a boulder resting exactly on the surface
-		# reads as a decal, and the pack models are authored to sit on their base.
-		var xf := Transform3D(basis, p + Vector3(0, -0.18 * r, 0))
+		basis = basis.scaled(Vector3(r, r * ys, r * rng.randf_range(0.85, 1.2)))
+		var placed := p + Vector3(0, -0.18 * r, 0)
+		var xf := Transform3D(basis, placed)
+		_add_rock_body(placed, r, ys)
 		if r > 1.6:
 			big.append(xf)
 		else:
 			small.append(xf)
 	_add_multimesh("Rocks", NaturePack.mesh_of("rock_4"),
-		NaturePack.material("rock_4"), big)
+		NaturePack.material("rock_4"), big, true, NaturePack.lod_mesh_of("rock_4"), 280.0)
 	_add_multimesh("RocksSmall", NaturePack.mesh_of("rock_1"),
-		NaturePack.material("rock_1"), small)
+		NaturePack.material("rock_1"), small, true, NaturePack.lod_mesh_of("rock_1"), 180.0)
 
 
 func _spawn_flowers(terrain: Node) -> void:
@@ -388,7 +497,7 @@ func _spawn_flowers(terrain: Node) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s))
 		xfs.append(Transform3D(basis, p))
 	_add_multimesh("Flowers", NaturePack.mesh_of("flowers"),
-		NaturePack.material("flowers"), xfs, false)
+		NaturePack.material("flowers"), xfs, false, NaturePack.lod_mesh_of("flowers"), 95.0)
 
 
 func _spawn_fallen_logs(terrain: Node) -> void:
@@ -397,18 +506,19 @@ func _spawn_fallen_logs(terrain: Node) -> void:
 	var spots := _pick(terrain, rng, 3.0, 70.0, 0.9, _scaled(LOG_COUNT))
 	if spots.is_empty():
 		return
-	# The pack's log already lies along its own Z axis, so a fall only needs a
-	# yaw and a slight tilt - no half-turn to stand it up.
 	var xfs: Array = []
 	for p in spots:
 		var s := rng.randf_range(0.9, 1.9)
-		var basis := Basis(Vector3.UP, rng.randf() * TAU)
+		var yaw := rng.randf() * TAU
+		var basis := Basis(Vector3.UP, yaw)
 		basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.10, 0.10))
 		basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.10, 0.10))
 		basis = basis.scaled(Vector3(s, s * rng.randf_range(0.8, 1.1), s))
-		xfs.append(Transform3D(basis, p + Vector3(0, -0.04, 0)))
+		var placed := p + Vector3(0, -0.04, 0)
+		xfs.append(Transform3D(basis, placed))
+		_add_log_body(placed, s, yaw)
 	_add_multimesh("FallenLogs", NaturePack.mesh_of("log"),
-		NaturePack.material("log"), xfs)
+		NaturePack.material("log"), xfs, true, NaturePack.lod_mesh_of("log"), 170.0)
 
 
 func _spawn_stumps(terrain: Node) -> void:
@@ -422,8 +532,9 @@ func _spawn_stumps(terrain: Node) -> void:
 		var s := rng.randf_range(1.0, 1.9)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s))
 		xfs.append(Transform3D(basis, p))
+		_add_stump_body(p, s)
 	_add_multimesh("Stumps", NaturePack.mesh_of("stump"),
-		NaturePack.material("stump"), xfs)
+		NaturePack.material("stump"), xfs, true, NaturePack.lod_mesh_of("stump"), 165.0)
 
 
 func _spawn_pebbles(terrain: Node) -> void:
@@ -439,7 +550,7 @@ func _spawn_pebbles(terrain: Node) -> void:
 			Vector3(s, s * rng.randf_range(0.55, 0.95), s))
 		xfs.append(Transform3D(basis, p + Vector3(0, -0.02, 0)))
 	_add_multimesh("Pebbles", NaturePack.mesh_of("rock_2"),
-		NaturePack.material("rock_2"), xfs, false)
+		NaturePack.material("rock_2"), xfs, false, null, 58.0)
 
 
 ## Draw-call and instance census, for the probe and the performance tuner.

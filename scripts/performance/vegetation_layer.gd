@@ -56,10 +56,12 @@ const Nature := preload("res://scripts/nature_pack.gd")
 ## pass has to draw again. The trees and boulders that shape the light are the
 ## spawner's job; a pebble's shadow is not worth a second submission.
 @export var casts_shadow: bool = false
+@export var has_collision: bool = false
 
 var _terrain: Node
 var _player: Node3D
 var _chunks: Dictionary = {}
+var _chunk_pool: Array[MultiMeshInstance3D] = []
 var _queued: Array[Vector2i] = []
 var _center := Vector2i(999999, 999999)
 ## Per-frame budget for chunk construction. Building a whole ring in one frame is
@@ -67,6 +69,7 @@ var _center := Vector2i(999999, 999999)
 @export var chunks_per_frame: int = 1
 
 var _mesh: Mesh = null
+var _lod_mesh: Mesh = null
 var _rng := RandomNumberGenerator.new()
 var _noise := FastNoiseLite.new()
 var _instances_built := 0
@@ -78,10 +81,7 @@ func setup(terrain: Node, player: Node3D, seed_value: int = 1) -> void:
 	_player = player
 	_rng.seed = seed_value
 	_mesh = _resolve_mesh()
-	# Report which model is actually live. A layer whose kind does not resolve
-	# used to fall through to `rock()` in silence; now it says so and builds
-	# nothing, because a species that quietly becomes the wrong mesh is a bug
-	# that only shows up in a screenshot.
+	_lod_mesh = Nature.lod_mesh_of(model_kind) if _mesh != null else null
 	print("VEG_LAYER %s model=%s mesh=%s" % [name, model_kind, _mesh.resource_name if _mesh else "null"])
 	_noise.seed = seed_value
 	# Low frequency: patches roughly 40 m across, which is the scale at which a
@@ -137,14 +137,29 @@ func _refresh_center() -> void:
 	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return (a - c).length_squared() < (b - c).length_squared())
 	_queued = wanted
-	# Drop chunks that left the radius.
+	# Drop chunks that left the radius into the node pool for reuse.
 	for key in _chunks.keys():
 		if abs(key.x - c.x) > chunk_radius + 1 or abs(key.y - c.y) > chunk_radius + 1:
-			var node: Node3D = _chunks[key]
+			var node: MultiMeshInstance3D = _chunks[key]
 			if is_instance_valid(node):
 				_instances_built -= int(node.get_meta("count", 0))
-				node.queue_free()
+				for child in node.get_children():
+					node.remove_child(child)
+					child.queue_free()
+				if node.get_parent() == self:
+					remove_child(node)
+				if _chunk_pool.size() < 24:
+					_chunk_pool.append(node)
+				else:
+					node.queue_free()
 			_chunks.erase(key)
+		else:
+			var existing: MultiMeshInstance3D = _chunks[key]
+			if is_instance_valid(existing) and existing.multimesh != null and _lod_mesh != null and _lod_mesh != _mesh:
+				var near_lod: bool = (key - c).length_squared() <= 4
+				var want_mesh: Mesh = _mesh if near_lod else _lod_mesh
+				if existing.multimesh.mesh != want_mesh:
+					existing.multimesh.mesh = want_mesh
 
 
 func _build_chunk(key: Vector2i) -> void:
@@ -161,6 +176,8 @@ func _build_chunk(key: Vector2i) -> void:
 	var area := chunk_size * chunk_size
 	var wanted := int(area * density)
 	var transforms: Array[Transform3D] = []
+	var scales: Array[float] = []
+	var need_solid := has_collision or model_kind == "rock_4" or model_kind.begins_with("tree_")
 
 	for i in range(wanted):
 		var x := origin_x + _rng.randf() * chunk_size
@@ -190,41 +207,61 @@ func _build_chunk(key: Vector2i) -> void:
 			continue
 
 		var s := _rng.randf_range(min_height, max_height)
-		# Random yaw and a slight lean so the cards are not all perfectly upright
-		# or perfectly square to each other.
 		var basis := Basis(Vector3.UP, _rng.randf() * TAU)
 		basis = basis.scaled(Vector3(s * _rng.randf_range(0.85, 1.15), s, s))
-		# The crossed card's origin is at its ROOT, with the quad extending up
-		# from y=0, so it is placed exactly on the ground - no half-height lift.
-		# (A centred quad would need +s*0.5 here; getting this wrong puts every
-		# tuft half a metre underground.)
 		transforms.append(Transform3D(basis, Vector3(x, h, z)))
+		if need_solid:
+			scales.append(s)
 
 	if transforms.is_empty():
 		return
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	# No custom data on purpose. The per-instance tint used to live here, and on
-	# the Compatibility renderer a MultiMesh with custom data enabled loses the
-	# mesh's vertex colours - the whole batch draws as a black silhouette. The
-	# shader now derives its tint from world position instead; see the note in
-	# shaders/vegetation/nature_foliage.gdshader.
-	mm.mesh = _mesh
+	var mmi: MultiMeshInstance3D
+	var mm: MultiMesh
+	if not _chunk_pool.is_empty():
+		mmi = _chunk_pool.pop_back()
+		mm = mmi.multimesh
+	else:
+		mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mmi = MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+
+	var near_lod: bool = (key - _center).length_squared() <= 4
+	mm.mesh = _mesh if (near_lod or _lod_mesh == null) else _lod_mesh
 	mm.instance_count = transforms.size()
 	for i in range(transforms.size()):
 		mm.set_instance_transform(i, transforms[i])
 
-	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "Chunk_%d_%d" % [key.x, key.y]
-	mmi.multimesh = mm
 	if material != null:
 		mmi.material_override = material
-	# Grass does not cast shadows: at this density the shadow map cost dwarfs
-	# the benefit, and the terrain's own shading carries the shape.
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts_shadow \
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.set_meta("count", transforms.size())
+	if need_solid:
+		var body := StaticBody3D.new()
+		body.name = "VegChunkBody"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var is_rock := model_kind.begins_with("rock")
+		for idx in range(transforms.size()):
+			var xf: Transform3D = transforms[idx]
+			var s_val := scales[idx]
+			var col := CollisionShape3D.new()
+			if is_rock:
+				var sp := SphereShape3D.new()
+				sp.radius = maxf(0.42 * s_val, 0.36)
+				col.shape = sp
+				col.position = xf.origin + Vector3(0.0, 0.28 * s_val, 0.0)
+			else:
+				var cyl := CylinderShape3D.new()
+				cyl.radius = maxf(0.20 * s_val, 0.24)
+				cyl.height = 2.2 * s_val
+				col.shape = cyl
+				col.position = xf.origin + Vector3(0.0, 1.1 * s_val, 0.0)
+			body.add_child(col)
+		mmi.add_child(body)
 	add_child(mmi)
 	_chunks[key] = mmi
 	_instances_built += transforms.size()

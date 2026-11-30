@@ -13,11 +13,22 @@ var _crystal: MeshInstance3D
 ## Set by the entity culler while the player cannot see this statue.
 var _view_culled := false
 
+static var _stone_mat: ShaderMaterial
+static var _glow_mat: StandardMaterial3D
+static var _wing_mat: StandardMaterial3D
+static var _plinth_mesh: CylinderMesh
+static var _spire_mesh: CylinderMesh
+static var _octa_mesh: SphereMesh
+static var _wing_mesh: QuadMesh
+static var _plinth_col: CylinderShape3D
+static var _spire_col: CylinderShape3D
+
 
 func _ready() -> void:
 	collision_layer = 4
 	collision_mask = 2
 	monitoring = true
+	monitorable = false
 	add_to_group("waypoint")
 
 	var shape := CollisionShape3D.new()
@@ -27,55 +38,85 @@ func _ready() -> void:
 	shape.position.y = 1.0
 	add_child(shape)
 
-	var stone := ShaderMaterial.new()
-	stone.shader = load("res://shaders/character/anime_toon.gdshader")
-	# 0.86 read as a blank white cut-out standing in the meadow; stone in this
-	# world sits around 0.5 and gets its brightness from the sun.
-	stone.set_shader_parameter("albedo_color", Color(0.52, 0.55, 0.62))
-	stone.set_shader_parameter("shadow_tint", Color(0.6, 0.66, 0.95))
-	stone.set_shader_parameter("rim_strength", 0.4)
+	if _stone_mat == null:
+		_stone_mat = ShaderMaterial.new()
+		_stone_mat.shader = load("res://shaders/character/anime_toon.gdshader")
+		_stone_mat.set_shader_parameter("albedo_color", Color(0.52, 0.55, 0.62))
+		_stone_mat.set_shader_parameter("shadow_tint", Color(0.6, 0.66, 0.95))
+		_stone_mat.set_shader_parameter("rim_strength", 0.4)
+		_glow_mat = StandardMaterial3D.new()
+		_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_glow_mat.emission_enabled = true
+		_glow_mat.emission = Color(0.38, 0.72, 0.95)
+		_glow_mat.emission_energy_multiplier = 1.4
+		_glow_mat.albedo_color = Color(0.50, 0.76, 0.95)
+		_wing_mat = StandardMaterial3D.new()
+		_wing_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_wing_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_wing_mat.albedo_color = Color(0.45, 0.72, 0.90, 0.38)
+		_wing_mat.emission_enabled = true
+		_wing_mat.emission = Color(0.34, 0.62, 0.85)
+		_wing_mat.emission_energy_multiplier = 1.6
+		_wing_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_plinth_mesh = CylinderMesh.new()
+		_plinth_mesh.top_radius = 1.5
+		_plinth_mesh.bottom_radius = 1.9
+		_plinth_mesh.height = 0.6
+		_plinth_mesh.radial_segments = 6
+		_spire_mesh = CylinderMesh.new()
+		_spire_mesh.top_radius = 0.28
+		_spire_mesh.bottom_radius = 0.75
+		_spire_mesh.height = 4.2
+		_spire_mesh.radial_segments = 6
+		_octa_mesh = SphereMesh.new()
+		_octa_mesh.radius = 0.42
+		_octa_mesh.height = 0.9
+		_octa_mesh.radial_segments = 4
+		_octa_mesh.rings = 2
+		_wing_mesh = QuadMesh.new()
+		_wing_mesh.size = Vector2(2.6, 1.5)
+		_plinth_col = CylinderShape3D.new()
+		_plinth_col.radius = 1.75
+		_plinth_col.height = 0.6
+		_spire_col = CylinderShape3D.new()
+		_spire_col.radius = 0.68
+		_spire_col.height = 4.2
 
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.emission_enabled = true
-	glow.emission = Color(0.38, 0.72, 0.95)
-	glow.emission_energy_multiplier = 1.4
-	glow.albedo_color = Color(0.50, 0.76, 0.95)
+	# Solid stone statue body inside the 3.4 m healing trigger.
+	var solid := StaticBody3D.new()
+	solid.name = "StatueSolidBody"
+	solid.collision_layer = 1
+	solid.collision_mask = 0
+	var pcol := CollisionShape3D.new()
+	pcol.shape = _plinth_col
+	pcol.position.y = 0.3
+	solid.add_child(pcol)
+	var scol := CollisionShape3D.new()
+	scol.shape = _spire_col
+	scol.position.y = 2.4
+	solid.add_child(scol)
+	add_child(solid)
 
 	# Plinth
 	var base := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.5
-	cyl.bottom_radius = 1.9
-	cyl.height = 0.6
-	cyl.radial_segments = 6
-	base.mesh = cyl
-	base.material_override = stone
+	base.mesh = _plinth_mesh
+	base.material_override = _stone_mat
 	base.position.y = 0.3
 	add_child(base)
 
 	# Tapered spire
 	var spire := MeshInstance3D.new()
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.28
-	cone.bottom_radius = 0.75
-	cone.height = 4.2
-	cone.radial_segments = 6
-	spire.mesh = cone
-	spire.material_override = stone
+	spire.mesh = _spire_mesh
+	spire.material_override = _stone_mat
 	spire.position.y = 2.4
 	add_child(spire)
 
 	# Floating element crystal
 	_crystal = MeshInstance3D.new()
-	var octa := SphereMesh.new()
-	octa.radius = 0.42
-	octa.height = 0.9
-	octa.radial_segments = 4
-	octa.rings = 2
-	_crystal.mesh = octa
-	_crystal.material_override = glow
+	_crystal.mesh = _octa_mesh
+	_crystal.material_override = _glow_mat
 	_crystal.position.y = 5.0
+	_crystal.visibility_range_end = 150.0
 	add_child(_crystal)
 
 	# Folded wings that open on activation.
@@ -85,18 +126,9 @@ func _ready() -> void:
 		pivot.rotation_degrees = Vector3(0, 0, -70.0 * side)
 		add_child(pivot)
 		var wing := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(2.6, 1.5)
-		wing.mesh = quad
-		var wm := StandardMaterial3D.new()
-		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		wm.albedo_color = Color(0.45, 0.72, 0.90, 0.38)
-		wm.emission_enabled = true
-		wm.emission = Color(0.34, 0.62, 0.85)
-		wm.emission_energy_multiplier = 1.6
-		wm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		wing.material_override = wm
+		wing.mesh = _wing_mesh
+		wing.material_override = _wing_mat
+		wing.visibility_range_end = 120.0
 		wing.position = Vector3(1.3 * side, 0.0, 0.0)
 		pivot.add_child(wing)
 		_wings.append(pivot)
