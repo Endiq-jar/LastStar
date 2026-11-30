@@ -3565,7 +3565,7 @@ func _run() -> void:
 			Game.settlement_quests = previous
 	_log("INFO" if quest_box_ok else "FAIL", "quest button and five NPC quests=%s" % str(quest_box_ok))
 
-	_check_physics_water_and_perf(world)
+	await _check_physics_water_and_perf(world)
 
 	await _verify_expansion_systems(world, hud)
 
@@ -4575,20 +4575,35 @@ func _check_world_scale(world: Node) -> void:
 func _check_physics_water_and_perf(world: Node) -> void:
 	if world == null:
 		return
+	# Allow streamed colliders, terrain patch, and rock chunks a few frames to
+	# settle back around spawn after the Last Seal expansion probe.
+	for _settle in range(14):
+		await get_tree().process_frame
 	var terrain := world.get_node_or_null("Terrain")
+	var tbody := terrain.get_node_or_null("TerrainBody") if terrain != null else null
 	var player := world.get_node_or_null("Player") as CharacterBody3D
 	var sp: PhysicsDirectSpaceState3D = world.get_world_3d().direct_space_state
-	var ground_sync_ok := terrain != null and sp != null
+	var ground_sync_ok := terrain != null and tbody != null and sp != null
 	if ground_sync_ok:
 		var max_err := 0.0
 		for pt in [Vector2(0.0, 6.0), Vector2(18.0, 0.0), Vector2(36.0, 18.0), Vector2(-38.0, 24.0), Vector2(52.0, -40.0)]:
 			var surf_y := float(terrain.call("surface_height_at", pt.x, pt.y))
-			var hit: Dictionary = sp.intersect_ray(PhysicsRayQueryParameters3D.create(
-				Vector3(pt.x, surf_y + 20.0, pt.y), Vector3(pt.x, surf_y - 20.0, pt.y), 1))
-			if hit.is_empty():
+			var excl: Array[RID] = []
+			var hit_terrain := false
+			for _attempt in range(8):
+				var q := PhysicsRayQueryParameters3D.create(
+					Vector3(pt.x, surf_y + 20.0, pt.y), Vector3(pt.x, surf_y - 20.0, pt.y), 1)
+				q.exclude = excl
+				var hit: Dictionary = sp.intersect_ray(q)
+				if hit.is_empty():
+					break
+				if hit.get("collider") == tbody:
+					max_err = maxf(max_err, absf((hit["position"] as Vector3).y - surf_y))
+					hit_terrain = true
+					break
+				excl.append(hit["rid"] as RID)
+			if not hit_terrain:
 				ground_sync_ok = false
-			else:
-				max_err = maxf(max_err, absf((hit["position"] as Vector3).y - surf_y))
 		ground_sync_ok = ground_sync_ok and max_err < 0.08
 		_log("INFO" if ground_sync_ok else "FAIL",
 			"COLLIDE_SYNC max_raycast_delta=%.4f m" % max_err)
@@ -4652,14 +4667,14 @@ func _check_physics_water_and_perf(world: Node) -> void:
 	var neri := world.get_node_or_null("NeriCompanion")
 	var veya := world.get_node_or_null("VeyaCompanion")
 	var companions_passable := (neri == null or not bool(neri.get("solid_body"))) and (veya == null or not bool(veya.get("solid_body")))
-	var colliders_ok := active_cells > 0 and lod_count > 0 and altar_solid and statue_solid and companions_passable
+	var colliders_ok := active_cells > 0 and lod_count > 0 and has_rock_colliders and altar_solid and statue_solid and companions_passable
 	_log("INFO" if colliders_ok else "FAIL",
 		"SOLID_PROPS veg_cells=%d/%d lods=%d rocks_body=%s altar=%s gate=%s camp=%s statue=%s companions_free=%s" % [
 			active_cells, cell_count, lod_count, str(has_rock_colliders),
 			str(altar_solid), str(gate_solid), str(camp_solid), str(statue_solid), str(companions_passable)])
 
-	var water_node := world.get_node_or_null("WaterPlane")
-	var water_surface := world.get_node_or_null("WaterPlane/WaterSurface")
+	var water_node := world.get_node_or_null("Lake")
+	var water_surface := world.get_node_or_null("Lake/WaterSurface")
 	var water_no_tweens := water_surface != null and water_surface.get_child_count() == 0
 	var water_shader_ok := water_surface is MeshInstance3D and (water_surface as MeshInstance3D).material_override is ShaderMaterial
 	var amb := world.get_node_or_null("Ambience")

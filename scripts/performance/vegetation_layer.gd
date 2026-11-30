@@ -160,6 +160,9 @@ func _refresh_center() -> void:
 				var want_mesh: Mesh = _mesh if near_lod else _lod_mesh
 				if existing.multimesh.mesh != want_mesh:
 					existing.multimesh.mesh = want_mesh
+	if not _chunks.has(c) and not _queued.is_empty():
+		_queued.erase(c)
+		_build_chunk(c)
 
 
 func _build_chunk(key: Vector2i) -> void:

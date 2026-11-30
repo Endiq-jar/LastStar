@@ -116,8 +116,7 @@ func _build(key: Vector2i) -> void:
 		var col := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
 		var sc := scales[i]
-		cyl.top_radius = 0.14 * sc
-		cyl.bottom_radius = 0.68 * sc
+		cyl.radius = 0.52 * sc
 		cyl.height = 3.0 * sc
 		col.shape = cyl
 		col.position = transforms[i].origin
