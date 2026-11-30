@@ -1446,7 +1446,7 @@ mod tests {
         let mut samples = Vec::new();
         let mut ranges = vec![0i32];
         for i in 0..64 {
-            let z = ((i % 4) as f32) - 1.5;
+            let z = ((i % 4) as f32) * 0.4;
             if i % 2 == 0 {
                 samples.push([8.5, 1.0, z]);
             } else {
