@@ -111,13 +111,16 @@ func _process(_delta: float) -> void:
 	if _player == null or _terrain == null:
 		return
 	_refresh_center()
-	# Streaming budget: a few chunks per frame, never all of them at once.
+	# Streaming budget: build up to chunks_per_frame non-empty chunks per frame,
+	# while skipping up to 8 empty/wrong-biome chunks without stalling.
 	var built := 0
-	while built < chunks_per_frame and not _queued.is_empty():
+	var checked := 0
+	while built < chunks_per_frame and checked < 8 and not _queued.is_empty():
 		var key: Vector2i = _queued.pop_front()
 		if not _chunks.has(key):
-			_build_chunk(key)
-			built += 1
+			checked += 1
+			if _build_chunk(key):
+				built += 1
 
 
 func _refresh_center() -> void:
@@ -165,16 +168,18 @@ func _refresh_center() -> void:
 		_build_chunk(c)
 
 
-func _build_chunk(key: Vector2i) -> void:
+func _build_chunk(key: Vector2i) -> bool:
 	if _mesh == null:
-		return
+		return false
 	var origin_x := float(key.x) * chunk_size
 	var origin_z := float(key.y) * chunk_size
 	if _terrain.has_method("biome_at"):
 		var biome: String = _terrain.biome_at(origin_x + chunk_size * 0.5, origin_z + chunk_size * 0.5)
-		if not allowed_biomes.is_empty() and not allowed_biomes.has(biome): return
+		if not allowed_biomes.is_empty() and not allowed_biomes.has(biome):
+			return false
 		# Meadow-only undergrowth is out of place on ice or tidal flats; rocks remain.
-		if allowed_biomes.is_empty() and (biome == "snow" or biome == "tidal") and not model_kind.begins_with("rock"): return
+		if allowed_biomes.is_empty() and (biome == "snow" or biome == "tidal") and not model_kind.begins_with("rock"):
+			return false
 
 	var area := chunk_size * chunk_size
 	var wanted := int(area * density)
@@ -217,7 +222,7 @@ func _build_chunk(key: Vector2i) -> void:
 			scales.append(s)
 
 	if transforms.is_empty():
-		return
+		return false
 
 	var mmi: MultiMeshInstance3D
 	var mm: MultiMesh
@@ -269,6 +274,7 @@ func _build_chunk(key: Vector2i) -> void:
 	_chunks[key] = mmi
 	_instances_built += transforms.size()
 	_chunks_built += 1
+	return true
 
 
 ## Vertices in the instanced mesh. A layer drawing 40 vertices per patch where its
