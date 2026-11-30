@@ -40,17 +40,6 @@ static func clear_caches() -> void:
 	_glyph_tex = null
 
 
-func _ready() -> void:
-	name = "ImmediateBatcher"
-	process_mode = Node.PROCESS_MODE_ALWAYS
-	_instance = self
-
-
-func _exit_tree() -> void:
-	if _instance == self:
-		_instance = null
-
-
 ## Reusable preallocated immediate-mode geometry buffer (replaces SurfaceTool churn).
 class ImmediateBuffer extends RefCounted:
 	var verts := PackedVector3Array()
@@ -452,6 +441,7 @@ var _text_entries: Array[Dictionary] = []
 
 func _ready() -> void:
 	name = "ImmediateBatcher"
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_instance = self
 
 
@@ -607,7 +597,8 @@ func spawn_damage_text(pos: Vector3, text: String, col: Color) -> void:
 func _process(delta: float) -> void:
 	if _scene_host == null or not is_instance_valid(_scene_host):
 		return
-	if Game.is_paused:
+	var parent_game := get_parent()
+	if get_tree().paused or (parent_game != null and bool(parent_game.get("is_paused"))):
 		return
 	for key in _fx_layers.keys():
 		(_fx_layers[key] as FxLayer).step_and_upload(delta)
