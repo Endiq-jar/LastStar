@@ -4653,8 +4653,16 @@ func _check_physics_water_and_perf(world: Node) -> void:
 		lod_count = lods.size()
 	var rocks_layer := world.get_node_or_null("Veg_rocks")
 	var has_rock_colliders := false
+	var rocks_chunks := 0
+	var rocks_queued := -1
+	var rocks_built := -1
+	var rocks_center := Vector2i(999, 999)
 	if rocks_layer != null:
 		var rc: Dictionary = rocks_layer.get("_chunks")
+		rocks_chunks = rc.size()
+		rocks_queued = (rocks_layer.get("_queued") as Array).size()
+		rocks_built = int(rocks_layer.get("_chunks_built"))
+		rocks_center = rocks_layer.get("_center")
 		for k in rc:
 			var mmi: Node = rc[k]
 			if is_instance_valid(mmi) and mmi.get_node_or_null("VegChunkBody") != null:
@@ -4664,13 +4672,14 @@ func _check_physics_water_and_perf(world: Node) -> void:
 	var gate_solid := world.find_child("GateBody", true, false) != null
 	var camp_solid := world.find_child("CampBody", true, false) != null
 	var statue_solid := world.find_child("StatueSolidBody", true, false) != null
-	var neri := world.get_node_or_null("NeriCompanion")
-	var veya := world.get_node_or_null("VeyaCompanion")
+	var neri := world.get_node_or_null("CompanionNeri")
+	var veya := world.get_node_or_null("CompanionVeya")
 	var companions_passable := (neri == null or not bool(neri.get("solid_body"))) and (veya == null or not bool(veya.get("solid_body")))
 	var colliders_ok := active_cells > 0 and lod_count > 0 and has_rock_colliders and altar_solid and statue_solid and companions_passable
+	var ppos := player.global_position if player != null else Vector3.ZERO
 	_log("INFO" if colliders_ok else "FAIL",
-		"SOLID_PROPS veg_cells=%d/%d lods=%d rocks_body=%s altar=%s gate=%s camp=%s statue=%s companions_free=%s" % [
-			active_cells, cell_count, lod_count, str(has_rock_colliders),
+		"SOLID_PROPS veg_cells=%d/%d lods=%d rocks_body=%s(rc=%d q=%d built=%d c=%s p=%.0f,%.0f) altar=%s gate=%s camp=%s statue=%s companions_free=%s" % [
+			active_cells, cell_count, lod_count, str(has_rock_colliders), rocks_chunks, rocks_queued, rocks_built, str(rocks_center), ppos.x, ppos.z,
 			str(altar_solid), str(gate_solid), str(camp_solid), str(statue_solid), str(companions_passable)])
 
 	var water_node := world.get_node_or_null("Lake")
