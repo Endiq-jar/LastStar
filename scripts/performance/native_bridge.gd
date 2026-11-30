@@ -103,3 +103,37 @@ static func filter_grass_candidates(
 	if res is PackedInt32Array:
 		return res
 	return PackedInt32Array()
+
+
+static func _utf8_to_i32_array(text: String) -> PackedInt32Array:
+	var raw := text.to_utf8_buffer()
+	var out := PackedInt32Array()
+	out.resize(raw.size())
+	for i in range(raw.size()):
+		out[i] = int(raw[i])
+	return out
+
+
+static func discord_rpc_start(client_id: String, activity_json: String) -> bool:
+	if not is_available() or not _native.has_method(&"discord_rpc_start"):
+		return false
+	var ok := int(_native.call(&"discord_rpc_start", _utf8_to_i32_array(client_id), _utf8_to_i32_array(activity_json)))
+	return ok != 0
+
+
+static func discord_rpc_update(activity_json: String) -> bool:
+	if not is_available() or not _native.has_method(&"discord_rpc_update"):
+		return false
+	return int(_native.call(&"discord_rpc_update", _utf8_to_i32_array(activity_json))) != 0
+
+
+static func discord_rpc_stop() -> void:
+	if is_available() and _native.has_method(&"discord_rpc_stop"):
+		_native.call(&"discord_rpc_stop")
+
+
+static func discord_rpc_status() -> String:
+	if not is_available() or not _native.has_method(&"discord_rpc_status"):
+		return "fallback"
+	return str(_native.call(&"discord_rpc_status"))
+

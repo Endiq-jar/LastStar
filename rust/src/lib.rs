@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type GDExtensionBool = u8;
 type GDExtensionInt = i64;
@@ -193,6 +194,7 @@ impl Opaque {
 struct Api {
     library: GDExtensionClassLibraryPtr,
     variant_get_type: FnVariantGetType,
+    from_int: VariantFromTypeCtor,
     from_string: VariantFromTypeCtor,
     from_packed_i32: VariantFromTypeCtor,
     from_packed_f32: VariantFromTypeCtor,
@@ -442,6 +444,11 @@ unsafe fn return_packed_v3(api: &Api, data: &[[f32; 3]], r_ret: GDExtensionVaria
     }
     (api.from_packed_v3)(r_ret, arr.ptr());
     (api.dtor_packed_v3)(arr.ptr());
+}
+
+unsafe fn return_int(api: &Api, val: i64, r_ret: GDExtensionVariantPtr) {
+    let mut v = val;
+    (api.from_int)(r_ret, (&mut v as *mut i64) as *mut c_void);
 }
 
 fn check_argc(arg_count: i64, expected: i64, r_error: *mut GDExtensionCallError) -> bool {
@@ -1287,12 +1294,618 @@ unsafe extern "C" fn initialize_level(_userdata: *mut c_void, level: i32) {
             VARIANT_FLOAT,
         ],
     );
+    register_method(
+        api,
+        c"discord_rpc_start",
+        call_discord_rpc_start,
+        VARIANT_INT,
+        &[VARIANT_PACKED_INT32_ARRAY, VARIANT_PACKED_INT32_ARRAY],
+    );
+    register_method(
+        api,
+        c"discord_rpc_update",
+        call_discord_rpc_update,
+        VARIANT_INT,
+        &[VARIANT_PACKED_INT32_ARRAY],
+    );
+    register_method(
+        api,
+        c"discord_rpc_stop",
+        call_discord_rpc_stop,
+        VARIANT_INT,
+        &[],
+    );
+    register_method(
+        api,
+        c"discord_rpc_status",
+        call_discord_rpc_status,
+        VARIANT_STRING,
+        &[],
+    );
+}
+
+const IPC_OP_HANDSHAKE: u32 = 0;
+const IPC_OP_FRAME: u32 = 1;
+const IPC_OP_CLOSE: u32 = 2;
+const IPC_OP_PING: u32 = 3;
+const IPC_OP_PONG: u32 = 4;
+
+fn encode_ipc_frame(op: u32, payload: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(8 + payload.len());
+    buf.extend_from_slice(&op.to_le_bytes());
+    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(payload);
+    buf
+}
+
+fn decode_ipc_frame_header(hdr: &[u8; 8]) -> (u32, usize) {
+    let op = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+    let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+    (op, len)
+}
+
+fn build_handshake_json(client_id: &str) -> String {
+    let clean: String = client_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    format!("{{\"v\":1,\"client_id\":\"{}\"}}", clean)
+}
+
+fn build_set_activity_json(pid: u32, activity_json: &str, nonce: u64) -> String {
+    let trimmed = activity_json.trim();
+    let body = if trimmed.is_empty() { "{}" } else { trimmed };
+    format!(
+        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{},\"activity\":{}}},\"nonce\":\"ls_{}\"}}",
+        pid, body, nonce
+    )
+}
+
+fn bytes_from_i32_slice(slice: &[i32]) -> String {
+    let mut raw = Vec::with_capacity(slice.len());
+    for &b in slice {
+        raw.push((b & 0xFF) as u8);
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+struct RpcShared {
+    running: bool,
+    connected: bool,
+    status: &'static str,
+    client_id: String,
+    activity_json: String,
+    dirty: bool,
+    generation: u64,
+}
+
+struct RpcManager {
+    shared: Arc<(Mutex<RpcShared>, Condvar)>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+static RPC_MANAGER: OnceLock<RpcManager> = OnceLock::new();
+
+fn rpc_manager() -> &'static RpcManager {
+    RPC_MANAGER.get_or_init(|| RpcManager {
+        shared: Arc::new((
+            Mutex::new(RpcShared {
+                running: false,
+                connected: false,
+                status: "stopped",
+                client_id: String::new(),
+                activity_json: String::new(),
+                dirty: false,
+                generation: 0,
+            }),
+            Condvar::new(),
+        )),
+        worker: Mutex::new(None),
+    })
+}
+
+enum IpcPoll {
+    NoData,
+    Frame(u32, Vec<u8>),
+    Disconnected,
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+mod ipc_platform {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    pub const SUPPORTED: bool = true;
+
+    pub struct Pipe {
+        stream: UnixStream,
+    }
+
+    pub fn connect() -> Option<Pipe> {
+        let mut bases = Vec::new();
+        for var in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+            if let Ok(v) = std::env::var(var) {
+                if !v.trim().is_empty() {
+                    bases.push(v);
+                }
+            }
+        }
+        bases.push("/tmp".to_string());
+        for base in &bases {
+            let trimmed = base.trim_end_matches('/');
+            for prefix in [
+                format!("{}", trimmed),
+                format!("{}/app/com.discordapp.Discord", trimmed),
+                format!("{}/snap.discord", trimmed),
+            ] {
+                for idx in 0..10 {
+                    let path = format!("{}/discord-ipc-{}", prefix, idx);
+                    if let Ok(stream) = UnixStream::connect(&path) {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                        return Some(Pipe { stream });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    impl Pipe {
+        pub fn write_frame(&mut self, op: u32, payload: &[u8]) -> bool {
+            let bytes = encode_ipc_frame(op, payload);
+            self.stream.write_all(&bytes).is_ok()
+        }
+
+        pub fn poll_frame(&mut self) -> IpcPoll {
+            let mut hdr = [0u8; 8];
+            match self.stream.read_exact(&mut hdr) {
+                Ok(()) => {}
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    return IpcPoll::NoData;
+                }
+                Err(_) => return IpcPoll::Disconnected,
+            }
+            let (op, len) = decode_ipc_frame_header(&hdr);
+            if len > 1_048_576 {
+                return IpcPoll::Disconnected;
+            }
+            let mut buf = vec![0u8; len];
+            if len > 0 && self.stream.read_exact(&mut buf).is_err() {
+                return IpcPoll::Disconnected;
+            }
+            IpcPoll::Frame(op, buf)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod ipc_platform {
+    use super::*;
+    use std::fs::{File, OpenOptions};
+    use std::io::{Read, Write};
+    use std::os::windows::io::AsRawHandle;
+
+    pub const SUPPORTED: bool = true;
+
+    extern "system" {
+        fn PeekNamedPipe(
+            h_named_pipe: *mut c_void,
+            lp_buffer: *mut c_void,
+            n_buffer_size: u32,
+            lp_bytes_read: *mut u32,
+            lp_total_bytes_avail: *mut u32,
+            lp_bytes_left_this_message: *mut u32,
+        ) -> i32;
+    }
+
+    pub struct Pipe {
+        file: File,
+    }
+
+    pub fn connect() -> Option<Pipe> {
+        for idx in 0..10 {
+            let path = format!("\\\\.\\pipe\\discord-ipc-{}", idx);
+            if let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) {
+                return Some(Pipe { file });
+            }
+        }
+        None
+    }
+
+    impl Pipe {
+        pub fn write_frame(&mut self, op: u32, payload: &[u8]) -> bool {
+            let bytes = encode_ipc_frame(op, payload);
+            self.file.write_all(&bytes).is_ok() && self.file.flush().is_ok()
+        }
+
+        pub fn poll_frame(&mut self) -> IpcPoll {
+            let mut avail: u32 = 0;
+            let ok = unsafe {
+                PeekNamedPipe(
+                    self.file.as_raw_handle() as *mut c_void,
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    &mut avail,
+                    null_mut(),
+                )
+            };
+            if ok == 0 {
+                return IpcPoll::Disconnected;
+            }
+            if avail < 8 {
+                return IpcPoll::NoData;
+            }
+            let mut hdr = [0u8; 8];
+            if self.file.read_exact(&mut hdr).is_err() {
+                return IpcPoll::Disconnected;
+            }
+            let (op, len) = decode_ipc_frame_header(&hdr);
+            if len > 1_048_576 {
+                return IpcPoll::Disconnected;
+            }
+            let mut buf = vec![0u8; len];
+            if len > 0 && self.file.read_exact(&mut buf).is_err() {
+                return IpcPoll::Disconnected;
+            }
+            IpcPoll::Frame(op, buf)
+        }
+    }
+}
+
+#[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+mod ipc_platform {
+    use super::*;
+
+    pub const SUPPORTED: bool = false;
+
+    pub struct Pipe;
+
+    pub fn connect() -> Option<Pipe> {
+        None
+    }
+
+    impl Pipe {
+        pub fn write_frame(&mut self, _op: u32, _payload: &[u8]) -> bool {
+            false
+        }
+
+        pub fn poll_frame(&mut self) -> IpcPoll {
+            IpcPoll::Disconnected
+        }
+    }
+}
+
+fn run_discord_rpc_worker(shared: Arc<(Mutex<RpcShared>, Condvar)>) {
+    let (lock, cvar) = &*shared;
+    let pid = std::process::id();
+    let mut nonce: u64 = 1;
+    loop {
+        let client_id = {
+            let mut guard = lock.lock().unwrap();
+            if !guard.running {
+                guard.connected = false;
+                guard.status = "stopped";
+                return;
+            }
+            if !ipc_platform::SUPPORTED {
+                guard.connected = false;
+                guard.status = "unsupported";
+                guard.running = false;
+                return;
+            }
+            guard.connected = false;
+            guard.status = "connecting";
+            guard.client_id.clone()
+        };
+
+        if client_id.trim().is_empty() {
+            let guard = lock.lock().unwrap();
+            if !guard.running {
+                return;
+            }
+            let _ = cvar.wait_timeout(guard, Duration::from_secs(2)).unwrap();
+            continue;
+        }
+
+        let Some(mut pipe) = ipc_platform::connect() else {
+            let guard = lock.lock().unwrap();
+            if !guard.running {
+                return;
+            }
+            let _ = cvar.wait_timeout(guard, Duration::from_secs(3)).unwrap();
+            continue;
+        };
+
+        let hs = build_handshake_json(&client_id);
+        if !pipe.write_frame(IPC_OP_HANDSHAKE, hs.as_bytes()) {
+            let guard = lock.lock().unwrap();
+            if !guard.running {
+                return;
+            }
+            let _ = cvar.wait_timeout(guard, Duration::from_secs(2)).unwrap();
+            continue;
+        }
+
+        let ready_deadline = Instant::now() + Duration::from_secs(2);
+        let mut handshake_ok = false;
+        while Instant::now() < ready_deadline {
+            match pipe.poll_frame() {
+                IpcPoll::Frame(IPC_OP_FRAME, _) => {
+                    handshake_ok = true;
+                    break;
+                }
+                IpcPoll::Frame(IPC_OP_PING, payload) => {
+                    if !pipe.write_frame(IPC_OP_PONG, &payload) {
+                        break;
+                    }
+                }
+                IpcPoll::Frame(IPC_OP_CLOSE, _) | IpcPoll::Disconnected => break,
+                IpcPoll::NoData | IpcPoll::Frame(_, _) => std::thread::sleep(Duration::from_millis(25)),
+            }
+        }
+        if !handshake_ok {
+            let guard = lock.lock().unwrap();
+            if !guard.running {
+                return;
+            }
+            let _ = cvar.wait_timeout(guard, Duration::from_secs(2)).unwrap();
+            continue;
+        }
+
+        let active_gen = {
+            let mut guard = lock.lock().unwrap();
+            if !guard.running {
+                let _ = pipe.write_frame(IPC_OP_CLOSE, b"{}");
+                return;
+            }
+            guard.connected = true;
+            guard.status = "connected";
+            guard.dirty = true;
+            guard.generation
+        };
+
+        let mut last_sent = Instant::now() - Duration::from_secs(60);
+        loop {
+            let mut drain_err = false;
+            loop {
+                match pipe.poll_frame() {
+                    IpcPoll::NoData => break,
+                    IpcPoll::Frame(IPC_OP_PING, payload) => {
+                        if !pipe.write_frame(IPC_OP_PONG, &payload) {
+                            drain_err = true;
+                            break;
+                        }
+                    }
+                    IpcPoll::Frame(IPC_OP_CLOSE, _) | IpcPoll::Disconnected => {
+                        drain_err = true;
+                        break;
+                    }
+                    IpcPoll::Frame(_, _) => {}
+                }
+            }
+            if drain_err {
+                break;
+            }
+
+            let maybe_payload = {
+                let mut guard = lock.lock().unwrap();
+                if !guard.running {
+                    let _ = pipe.write_frame(IPC_OP_CLOSE, b"{}");
+                    guard.connected = false;
+                    guard.status = "stopped";
+                    return;
+                }
+                if guard.generation != active_gen {
+                    None
+                } else if guard.dirty || last_sent.elapsed() >= Duration::from_secs(12) {
+                    guard.dirty = false;
+                    let json = guard.activity_json.clone();
+                    Some(Some(json))
+                } else {
+                    Some(None)
+                }
+            };
+
+            match maybe_payload {
+                None => break,
+                Some(Some(activity_json)) => {
+                    if !activity_json.trim().is_empty() {
+                        nonce = nonce.wrapping_add(1);
+                        let cmd = build_set_activity_json(pid, &activity_json, nonce);
+                        if !pipe.write_frame(IPC_OP_FRAME, cmd.as_bytes()) {
+                            break;
+                        }
+                    }
+                    last_sent = Instant::now();
+                }
+                Some(None) => {}
+            }
+
+            let guard = lock.lock().unwrap();
+            if !guard.running {
+                let _ = pipe.write_frame(IPC_OP_CLOSE, b"{}");
+                drop(guard);
+                break;
+            }
+            if guard.generation != active_gen {
+                break;
+            }
+            if !guard.dirty {
+                let _ = cvar.wait_timeout(guard, Duration::from_millis(350)).unwrap();
+            }
+        }
+
+        let mut guard = lock.lock().unwrap();
+        guard.connected = false;
+        if !guard.running {
+            guard.status = "stopped";
+            return;
+        }
+        guard.status = "connecting";
+    }
+}
+
+fn start_discord_rpc_worker(client_id: String, activity_json: String) -> i64 {
+    if !ipc_platform::SUPPORTED {
+        let (lock, _cvar) = &*rpc_manager().shared;
+        let mut guard = lock.lock().unwrap();
+        guard.status = "unsupported";
+        guard.connected = false;
+        return 0;
+    }
+    let mgr = rpc_manager();
+    let (lock, cvar) = &*mgr.shared;
+    {
+        let mut guard = lock.lock().unwrap();
+        if guard.client_id != client_id {
+            guard.generation = guard.generation.wrapping_add(1);
+        }
+        guard.client_id = client_id;
+        guard.activity_json = activity_json;
+        guard.dirty = true;
+        guard.running = true;
+        cvar.notify_all();
+    }
+    let mut handle_slot = mgr.worker.lock().unwrap();
+    let need_spawn = match &*handle_slot {
+        Some(h) => h.is_finished(),
+        None => true,
+    };
+    if need_spawn {
+        if let Some(old) = handle_slot.take() {
+            let _ = old.join();
+        }
+        let shared = Arc::clone(&mgr.shared);
+        let h = std::thread::Builder::new()
+            .name("laststar-discord-rpc".to_string())
+            .spawn(move || run_discord_rpc_worker(shared))
+            .ok();
+        *handle_slot = h;
+    }
+    1
+}
+
+fn update_discord_rpc_worker(activity_json: String) -> i64 {
+    let mgr = rpc_manager();
+    let (lock, cvar) = &*mgr.shared;
+    let mut guard = lock.lock().unwrap();
+    guard.activity_json = activity_json;
+    guard.dirty = true;
+    cvar.notify_all();
+    if guard.connected { 1 } else { 0 }
+}
+
+fn stop_discord_rpc_worker() {
+    let Some(mgr) = RPC_MANAGER.get() else { return };
+    let (lock, cvar) = &*mgr.shared;
+    {
+        let mut guard = lock.lock().unwrap();
+        guard.running = false;
+        guard.connected = false;
+        guard.status = "stopped";
+        cvar.notify_all();
+    }
+    if let Ok(mut slot) = mgr.worker.lock() {
+        if let Some(h) = slot.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+unsafe extern "C" fn call_discord_rpc_start(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 2, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(client_id) = with_packed_i32(api, args, 0, r_error, bytes_from_i32_slice) else {
+        return;
+    };
+    let Some(activity_json) = with_packed_i32(api, args, 1, r_error, bytes_from_i32_slice) else {
+        return;
+    };
+    let res = start_discord_rpc_worker(client_id, activity_json);
+    return_int(api, res, r_return);
+}
+
+unsafe extern "C" fn call_discord_rpc_update(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 1, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(activity_json) = with_packed_i32(api, args, 0, r_error, bytes_from_i32_slice) else {
+        return;
+    };
+    let res = update_discord_rpc_worker(activity_json);
+    return_int(api, res, r_return);
+}
+
+unsafe extern "C" fn call_discord_rpc_stop(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    _args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 0, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    stop_discord_rpc_worker();
+    return_int(api, 1, r_return);
+}
+
+unsafe extern "C" fn call_discord_rpc_status(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    _args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 0, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let status = if let Some(mgr) = RPC_MANAGER.get() {
+        mgr.shared.0.lock().unwrap().status
+    } else if !ipc_platform::SUPPORTED {
+        "unsupported"
+    } else {
+        "stopped"
+    };
+    let ctext = format!("{}\0", status);
+    let mut s = Opaque::zero();
+    (api.string_utf8)(s.ptr(), ctext.as_ptr() as *const c_char);
+    (api.from_string)(r_return, s.ptr());
+    (api.dtor_string)(s.ptr());
 }
 
 unsafe extern "C" fn deinitialize_level(_userdata: *mut c_void, level: i32) {
     if level != INIT_LEVEL_SCENE {
         return;
     }
+    stop_discord_rpc_worker();
     if let Some(api) = API.get() {
         (api.dtor_sn)(CLASS_SN.as_mut_ptr() as *mut c_void);
         (api.dtor_sn)(PARENT_SN.as_mut_ptr() as *mut c_void);
@@ -1326,6 +1939,7 @@ pub unsafe extern "C" fn laststar_rust_init(
     let api = Api {
         library,
         variant_get_type,
+        from_int: get_from(VARIANT_INT),
         from_string: get_from(VARIANT_STRING),
         from_packed_i32: get_from(VARIANT_PACKED_INT32_ARRAY),
         from_packed_f32: get_from(VARIANT_PACKED_FLOAT32_ARRAY),
@@ -1485,5 +2099,23 @@ mod tests {
         let blk = [0, 0, 0, 0];
         let keep = filter_grass_candidates_kernel(&xs, &zs, &hs, &ss, &blk, 0.9);
         assert_eq!(keep, vec![0]);
+    }
+
+    #[test]
+    fn discord_rpc_ipc_frame_roundtrip_and_payload() {
+        let hs = build_handshake_json("1234567890\"bad");
+        assert_eq!(hs, "{\"v\":1,\"client_id\":\"1234567890bad\"}");
+        let cmd = build_set_activity_json(42, "{\"details\":\"Playing\"}", 7);
+        assert!(cmd.contains("\"cmd\":\"SET_ACTIVITY\""));
+        assert!(cmd.contains("\"pid\":42"));
+        assert!(cmd.contains("\"nonce\":\"ls_7\""));
+        let frame = encode_ipc_frame(IPC_OP_FRAME, cmd.as_bytes());
+        assert_eq!(frame.len(), 8 + cmd.len());
+        let hdr: [u8; 8] = frame[0..8].try_into().unwrap();
+        let (op, len) = decode_ipc_frame_header(&hdr);
+        assert_eq!(op, IPC_OP_FRAME);
+        assert_eq!(len, cmd.len());
+        let decoded = bytes_from_i32_slice(&[72, 101, 121]);
+        assert_eq!(decoded, "Hey");
     }
 }

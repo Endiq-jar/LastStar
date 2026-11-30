@@ -3,11 +3,12 @@ extends Node
 ##
 ## Supports:
 ##   1. External OAuth 2.0 / OIDC sign-in & sign-up across:
-##      Google, Apple, Facebook, Discord, Microsoft, and Xbox Live.
-##      - Desktop: Loopback OAuth 2.0 PKCE (`127.0.0.1` GET query + Apple POST form_post)
-##        or configured per-provider redirect URI.
-##      - Mobile (Android/iOS): OAuth 2.0 Device Authorization Flow for supported
-##        providers (Google, Microsoft, Xbox) and configurable redirect/device flow.
+##      Google, Discord, and GitHub.
+##      - Desktop: Loopback OAuth 2.0 (`127.0.0.1` GET query, including fixed
+##        callback ports such as Discord `http://127.0.0.1:49200/callback`) or
+##        configured per-provider redirect URI.
+##      - Mobile (Android/iOS): OAuth 2.0 Device Authorization Flow for Google
+##        and GitHub (with desktop loopback fallback when configured).
 ##   2. Local Email + Password accounts with per-user salted iterated SHA-256.
 ##   3. Guest mode (with optional one-tap upgrade preserving Guest save data).
 ##
@@ -30,8 +31,10 @@ const SAVES_ROOT := "user://saves"
 const LEGACY_COLLECTION_PATH := "user://collection.cfg"
 const LEGACY_MIGRATED_MARKER := "user://saves/.legacy_migrated"
 const PASSWORD_HASH_ROUNDS := 4000
+const DISCORD_DEFAULT_PORT := 49200
+const GITHUB_USER_AGENT := "LastStar-Game"
 
-const PROVIDERS: PackedStringArray = ["google", "apple", "facebook", "discord", "microsoft", "xbox"]
+const PROVIDERS: PackedStringArray = ["google", "discord", "github"]
 
 const PROVIDER_META := {
 	"google": {
@@ -43,35 +46,8 @@ const PROVIDER_META := {
 		"userinfo_url": "https://www.googleapis.com/oauth2/v3/userinfo",
 		"scope": "openid email profile",
 		"pkce": true,
-		"response_mode": "",
 		"extra_auth": "prompt=select_account",
 		"default_verify_url": "https://www.google.com/device",
-	},
-	"apple": {
-		"label": "Apple",
-		"prefix": "a",
-		"auth_url": "https://appleid.apple.com/auth/authorize",
-		"token_url": "https://appleid.apple.com/auth/token",
-		"device_url": "",
-		"userinfo_url": "",
-		"scope": "name email",
-		"pkce": true,
-		"response_mode": "form_post",
-		"extra_auth": "",
-		"default_verify_url": "",
-	},
-	"facebook": {
-		"label": "Facebook",
-		"prefix": "fb",
-		"auth_url": "https://www.facebook.com/v19.0/dialog/oauth",
-		"token_url": "https://graph.facebook.com/v19.0/oauth/access_token",
-		"device_url": "",
-		"userinfo_url": "https://graph.facebook.com/me?fields=id,name,email",
-		"scope": "public_profile,email",
-		"pkce": true,
-		"response_mode": "",
-		"extra_auth": "",
-		"default_verify_url": "",
 	},
 	"discord": {
 		"label": "Discord",
@@ -82,40 +58,24 @@ const PROVIDER_META := {
 		"userinfo_url": "https://discord.com/api/users/@me",
 		"scope": "identify email",
 		"pkce": true,
-		"response_mode": "",
 		"extra_auth": "prompt=consent",
 		"default_verify_url": "",
 	},
-	"microsoft": {
-		"label": "Microsoft",
-		"prefix": "ms",
-		"auth_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-		"token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-		"device_url": "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
-		"userinfo_url": "https://graph.microsoft.com/oidc/userinfo",
-		"scope": "openid email profile",
-		"pkce": true,
-		"response_mode": "",
-		"extra_auth": "prompt=select_account",
-		"default_verify_url": "https://microsoft.com/devicelogin",
-	},
-	"xbox": {
-		"label": "Xbox",
-		"prefix": "xb",
-		"auth_url": "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
-		"token_url": "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-		"device_url": "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
-		"userinfo_url": "",
-		"scope": "XboxLive.signin openid email profile",
-		"pkce": true,
-		"response_mode": "",
-		"extra_auth": "prompt=select_account",
-		"default_verify_url": "https://microsoft.com/devicelogin",
+	"github": {
+		"label": "GitHub",
+		"prefix": "gh",
+		"auth_url": "https://github.com/login/oauth/authorize",
+		"token_url": "https://github.com/login/oauth/access_token",
+		"device_url": "https://github.com/login/device/code",
+		"userinfo_url": "https://api.github.com/user",
+		"scope": "read:user user:email",
+		"pkce": false,
+		"extra_auth": "",
+		"default_verify_url": "https://github.com/login/device",
 	},
 }
 
-const XBOX_USER_AUTH_URL := "https://user.auth.xboxlive.com/user/authenticate"
-const XBOX_XSTS_URL := "https://xsts.auth.xboxlive.com/xsts/authorize"
+const GITHUB_EMAILS_URL := "https://api.github.com/user/emails"
 
 var _session: Dictionary = {}
 var _http: HTTPRequest
@@ -128,7 +88,8 @@ var _oauth_verifier := ""
 var _oauth_redirect_uri := ""
 var _oauth_deadline_ms := 0
 var _oauth_id_claims: Dictionary = {}
-var _oauth_apple_user_name := ""
+var _pending_token := ""
+var _pending_profile: Dictionary = {}
 var _device_code := ""
 var _device_interval := 5.0
 var _device_poll_timer := 0.0
@@ -235,14 +196,17 @@ func collection_file_path() -> String:
 
 static func _provider_cfg_value(provider: String, field: String) -> String:
 	var upper := provider.to_upper()
-	var env_name_a := "LASTSTAR_%s_%s" % [upper, field.to_upper()]
-	var env_val := OS.get_environment(env_name_a).strip_edges()
-	if env_val != "":
-		return env_val
-	var env_name_b := "%s_%s" % [upper, field.to_upper()]
-	env_val = OS.get_environment(env_name_b).strip_edges()
-	if env_val != "":
-		return env_val
+	var env_names := PackedStringArray([
+		"LASTSTAR_%s_%s" % [upper, field.to_upper()],
+		"%s_%s" % [upper, field.to_upper()],
+	])
+	if provider == "github":
+		env_names.append("LASTSTAR_GH_OAUTH_%s" % field.to_upper())
+		env_names.append("GH_OAUTH_%s" % field.to_upper())
+	for ename in env_names:
+		var env_val := OS.get_environment(ename).strip_edges()
+		if env_val != "":
+			return env_val
 	if FileAccess.file_exists(OAUTH_LOCAL_CFG_PATH):
 		var cfg := ConfigFile.new()
 		if cfg.load(OAUTH_LOCAL_CFG_PATH) == OK:
@@ -273,17 +237,11 @@ static func _provider_cfg_value(provider: String, field: String) -> String:
 
 
 static func provider_client_id(provider: String) -> String:
-	var cid := _provider_cfg_value(provider, "client_id")
-	if cid == "" and provider == "xbox":
-		cid = _provider_cfg_value("microsoft", "client_id")
-	return cid
+	return _provider_cfg_value(provider, "client_id")
 
 
 static func provider_client_secret(provider: String) -> String:
-	var csec := _provider_cfg_value(provider, "client_secret")
-	if csec == "" and provider == "xbox" and _provider_cfg_value("xbox", "client_id") == "":
-		csec = _provider_cfg_value("microsoft", "client_secret")
-	return csec
+	return _provider_cfg_value(provider, "client_secret")
 
 
 static func provider_redirect_uri(provider: String) -> String:
@@ -503,13 +461,15 @@ func start_provider_sign_in(provider: String) -> bool:
 	var label := display_label_for(provider)
 	var client_id := provider_client_id(provider)
 	if client_id == "":
-		var key_hint := "%s_CLIENT_ID" % provider.to_upper()
+		var key_hint := "GH_OAUTH_CLIENT_ID" if provider == "github" else ("%s_CLIENT_ID" % provider.to_upper())
 		auth_failed.emit("%s Sign-In is not configured in this build yet (missing %s). Use another provider, Email & Password, or Guest." % [label, key_hint])
 		return false
 	_active_provider = provider
 	var meta: Dictionary = PROVIDER_META[provider]
 	var device_url := str(meta.get("device_url", ""))
 	if (OS.has_feature("android") or OS.has_feature("ios")) and device_url != "":
+		return _start_device_flow(provider, client_id)
+	if provider == "github" and device_url != "" and provider_client_secret(provider) == "" and provider_redirect_uri(provider) == "":
 		return _start_device_flow(provider, client_id)
 	return _start_loopback_flow(provider, client_id)
 
@@ -526,7 +486,8 @@ func cancel_oauth_flow() -> void:
 	_oauth_verifier = ""
 	_oauth_redirect_uri = ""
 	_oauth_id_claims.clear()
-	_oauth_apple_user_name = ""
+	_pending_token = ""
+	_pending_profile.clear()
 	_device_code = ""
 	if _tcp_server != null:
 		if _tcp_server.is_listening():
@@ -536,28 +497,54 @@ func cancel_oauth_flow() -> void:
 		_http.cancel_request()
 
 
+static func parse_loopback_port(uri: String) -> int:
+	var low := uri.strip_edges().to_lower()
+	var prefix := ""
+	if low.begins_with("http://127.0.0.1:"):
+		prefix = "http://127.0.0.1:"
+	elif low.begins_with("http://localhost:"):
+		prefix = "http://localhost:"
+	else:
+		return 0
+	var rest := low.substr(prefix.length())
+	var slash := rest.find("/")
+	var port_str := rest.substr(0, slash) if slash >= 0 else rest
+	var p := int(port_str)
+	if p >= 1024 and p <= 65535 and str(p) == port_str:
+		return p
+	return 0
+
+
 func _start_loopback_flow(provider: String, client_id: String) -> bool:
 	var meta: Dictionary = PROVIDER_META[provider]
 	var label := str(meta.get("label", provider.capitalize()))
 	var custom_redirect := provider_redirect_uri(provider)
-	if custom_redirect == "":
+	if custom_redirect == "" and provider == "discord":
+		custom_redirect = "http://127.0.0.1:%d/callback" % DISCORD_DEFAULT_PORT
+	var loopback_port := parse_loopback_port(custom_redirect) if custom_redirect != "" else 0
+	if custom_redirect == "" or loopback_port > 0:
 		_tcp_server = TCPServer.new()
-		var rng := RandomNumberGenerator.new()
-		rng.randomize()
 		var bound_port := 0
-		for _attempt in range(16):
-			var candidate := rng.randi_range(49152, 65500)
-			if _tcp_server.listen(candidate, "127.0.0.1") == OK:
-				bound_port = candidate
-				break
+		if loopback_port > 0:
+			if _tcp_server.listen(loopback_port, "127.0.0.1") == OK:
+				bound_port = loopback_port
+		else:
+			var rng := RandomNumberGenerator.new()
+			rng.randomize()
+			for _attempt in range(16):
+				var candidate := rng.randi_range(49152, 65500)
+				if _tcp_server.listen(candidate, "127.0.0.1") == OK:
+					bound_port = candidate
+					break
 		if bound_port == 0:
 			_tcp_server = null
 			if str(meta.get("device_url", "")) != "":
 				return _start_device_flow(provider, client_id)
-			auth_failed.emit("Could not bind a local callback port for %s Sign-In." % label)
+			var port_note := " (port %d)" % loopback_port if loopback_port > 0 else ""
+			auth_failed.emit("Could not bind a local callback port%s for %s Sign-In." % [port_note, label])
 			return false
 		_tcp_port = bound_port
-		_oauth_redirect_uri = "http://127.0.0.1:%d/callback" % _tcp_port
+		_oauth_redirect_uri = custom_redirect if custom_redirect != "" else ("http://127.0.0.1:%d/callback" % _tcp_port)
 	else:
 		_oauth_redirect_uri = custom_redirect
 	_oauth_state = _random_urlsafe(24)
@@ -573,9 +560,6 @@ func _start_loopback_flow(provider: String, client_id: String) -> bool:
 		var challenge := _base64url(_sha256_bytes(_oauth_verifier.to_utf8_buffer()))
 		parts.append("code_challenge=%s" % challenge.uri_encode())
 		parts.append("code_challenge_method=S256")
-	var resp_mode := str(meta.get("response_mode", ""))
-	if resp_mode != "":
-		parts.append("response_mode=%s" % resp_mode.uri_encode())
 	var extra_auth := str(meta.get("extra_auth", ""))
 	if extra_auth != "":
 		parts.append(extra_auth)
@@ -646,15 +630,9 @@ func _handle_oauth_callback(peer: StreamPeerTCP) -> void:
 	var req := _read_http_request(peer)
 	var parsed_req := parse_oauth_callback_request(req)
 	var params: Dictionary = parsed_req["params"]
-	var err_msg := str(params.get("error", ""))
-	var code := str(params.get("code", ""))
-	var state := str(params.get("state", ""))
-	var raw_id_token := str(params.get("id_token", ""))
-	if raw_id_token != "":
-		_oauth_id_claims = decode_jwt_claims(raw_id_token)
-	var apple_user_raw := str(params.get("user", ""))
-	if apple_user_raw != "":
-		_oauth_apple_user_name = _extract_apple_user_name(apple_user_raw)
+	var err_msg := _str_field(params, "error")
+	var code := _str_field(params, "code")
+	var state := _str_field(params, "state")
 	var ok_html := "<html><body style='font-family:sans-serif;background:#0d0e1a;color:#eef2ff;padding:40px;text-align:center'><h2>LastStar Sign-In Complete</h2><p>You can close this browser tab and return to the game.</p></body></html>"
 	var err_html := "<html><body style='font-family:sans-serif;background:#1a0d12;color:#ffe4e6;padding:40px;text-align:center'><h2>%s Sign-In Cancelled</h2><p>Please return to LastStar and try again.</p></body></html>" % label
 	var body := ok_html if (err_msg == "" and code != "" and state == _oauth_state) else err_html
@@ -690,15 +668,23 @@ func _exchange_oauth_code(provider: String, code: String) -> void:
 	var sec := provider_client_secret(provider)
 	if sec != "":
 		pairs.append("client_secret=%s" % sec.uri_encode())
-	var headers := PackedStringArray([
-		"Content-Type: application/x-www-form-urlencoded",
-		"Accept: application/json",
-	])
+	var headers := _provider_headers(provider, true)
 	auth_status.emit("Verifying your %s account..." % label)
 	var err := _http.request(str(meta["token_url"]), headers, HTTPClient.METHOD_POST, "&".join(pairs))
 	if err != OK:
 		cancel_oauth_flow()
 		auth_failed.emit("Failed to contact %s authentication servers." % label)
+
+
+func _provider_headers(provider: String, form_post: bool, bearer: String = "") -> PackedStringArray:
+	var headers := PackedStringArray(["Accept: application/json"])
+	if form_post:
+		headers.append("Content-Type: application/x-www-form-urlencoded")
+	if bearer != "":
+		headers.append("Authorization: Bearer %s" % bearer)
+	if provider == "github":
+		headers.append("User-Agent: %s" % GITHUB_USER_AGENT)
+	return headers
 
 
 func _start_device_flow(provider: String, client_id: String) -> bool:
@@ -711,10 +697,7 @@ func _start_device_flow(provider: String, client_id: String) -> bool:
 	_flow_active = true
 	_http_stage = "device_start"
 	var body := "client_id=%s&scope=%s" % [client_id.uri_encode(), str(meta.get("scope", "")).uri_encode()]
-	var headers := PackedStringArray([
-		"Content-Type: application/x-www-form-urlencoded",
-		"Accept: application/json",
-	])
+	var headers := _provider_headers(provider, true)
 	auth_status.emit("Requesting %s sign-in code..." % label)
 	var err := _http.request(device_url, headers, HTTPClient.METHOD_POST, body)
 	if err != OK:
@@ -735,35 +718,22 @@ func _poll_device_token() -> void:
 		"grant_type=%s" % "urn:ietf:params:oauth:grant-type:device_code".uri_encode(),
 	])
 	var sec := provider_client_secret(_active_provider)
-	if sec != "":
+	if sec != "" and _active_provider != "github":
 		pairs.append("client_secret=%s" % sec.uri_encode())
-	var headers := PackedStringArray([
-		"Content-Type: application/x-www-form-urlencoded",
-		"Accept: application/json",
-	])
+	var headers := _provider_headers(_active_provider, true)
 	var err := _http.request(str(meta["token_url"]), headers, HTTPClient.METHOD_POST, "&".join(pairs))
 	if err != OK:
 		_http_stage = "device_waiting"
 
 
 func _begin_profile_resolution(provider: String, token_data: Dictionary) -> void:
-	var id_tok := str(token_data.get("id_token", ""))
+	var id_tok := _str_field(token_data, "id_token")
 	if id_tok != "":
 		var claims := decode_jwt_claims(id_tok)
 		for k in claims.keys():
 			_oauth_id_claims[k] = claims[k]
-	var access_token := str(token_data.get("access_token", ""))
-	if provider == "apple":
-		var prof := parse_provider_profile("apple", _oauth_id_claims, _oauth_apple_user_name)
-		if prof.is_empty():
-			cancel_oauth_flow()
-			auth_failed.emit("Apple Sign-In did not return a user ID.")
-			return
-		_complete_provider_login("apple", str(prof["sub"]), str(prof["email"]), str(prof["display_name"]))
-		return
-	if provider == "xbox":
-		_request_xbox_user_token(access_token)
-		return
+	var access_token := _str_field(token_data, "access_token")
+	_pending_token = access_token
 	var meta: Dictionary = PROVIDER_META[provider]
 	var userinfo_url := str(meta.get("userinfo_url", ""))
 	if userinfo_url == "" and not _oauth_id_claims.is_empty():
@@ -772,64 +742,19 @@ func _begin_profile_resolution(provider: String, token_data: Dictionary) -> void
 			_complete_provider_login(provider, str(fallback["sub"]), str(fallback["email"]), str(fallback["display_name"]))
 			return
 	_http_stage = "userinfo"
-	var headers := PackedStringArray([
-		"Authorization: Bearer %s" % access_token,
-		"Accept: application/json",
-	])
+	var headers := _provider_headers(provider, false, access_token)
 	var err := _http.request(userinfo_url, headers, HTTPClient.METHOD_GET)
 	if err != OK:
 		cancel_oauth_flow()
 		auth_failed.emit("Failed to load %s profile info." % display_label_for(provider))
 
 
-func _request_xbox_user_token(msa_access_token: String) -> void:
-	_http_stage = "xbox_user_auth"
-	var payload := {
-		"Properties": {
-			"AuthMethod": "RPS",
-			"SiteName": "user.auth.xboxlive.com",
-			"RpsTicket": "d=" + msa_access_token,
-		},
-		"RelyingParty": "http://auth.xboxlive.com",
-		"TokenType": "JWT",
-	}
-	var headers := PackedStringArray([
-		"Content-Type: application/json",
-		"Accept: application/json",
-		"x-xbl-contract-version: 1",
-	])
-	auth_status.emit("Verifying Xbox Live account...")
-	var err := _http.request(XBOX_USER_AUTH_URL, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+func _request_github_emails(access_token: String) -> void:
+	_http_stage = "github_emails"
+	var headers := _provider_headers("github", false, access_token)
+	var err := _http.request(GITHUB_EMAILS_URL, headers, HTTPClient.METHOD_GET)
 	if err != OK:
-		_fallback_xbox_from_id_claims()
-
-
-func _request_xbox_xsts_token(xbl_token: String) -> void:
-	_http_stage = "xbox_xsts"
-	var payload := {
-		"Properties": {
-			"SandboxId": "RETAIL",
-			"UserTokens": [xbl_token],
-		},
-		"RelyingParty": "http://xboxlive.com",
-		"TokenType": "JWT",
-	}
-	var headers := PackedStringArray([
-		"Content-Type: application/json",
-		"Accept: application/json",
-	])
-	var err := _http.request(XBOX_XSTS_URL, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
-	if err != OK:
-		_fallback_xbox_from_id_claims()
-
-
-func _fallback_xbox_from_id_claims() -> void:
-	var fallback := parse_provider_profile("xbox", _oauth_id_claims)
-	if not fallback.is_empty():
-		_complete_provider_login("xbox", str(fallback["sub"]), str(fallback["email"]), str(fallback["display_name"]))
-		return
-	cancel_oauth_flow()
-	auth_failed.emit("Could not verify your Xbox Live profile.")
+		_complete_provider_login("github", str(_pending_profile["sub"]), "", str(_pending_profile["display_name"]))
 
 
 func _on_http_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -840,19 +765,27 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 	var text := body.get_string_from_utf8()
 	var parsed: Variant = JSON.parse_string(text)
 	var data: Dictionary = parsed as Dictionary if parsed is Dictionary else {}
-	if data.is_empty() and text.contains("=") and not text.strip_edges().begins_with("{"):
+	if data.is_empty() and text.contains("=") and not text.strip_edges().begins_with("{") and not text.strip_edges().begins_with("["):
 		data = _parse_form_urlencoded(text)
 	match _http_stage:
 		"device_start":
 			if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
 				cancel_oauth_flow()
-				var err_desc := str(data.get("error_description", data.get("error", "Unable to start %s sign-in" % label)))
+				var err_desc := _str_field(data, "error_description")
+				if err_desc == "":
+					err_desc = _str_field(data, "error")
+				if err_desc == "":
+					err_desc = "Unable to start %s sign-in" % label
 				auth_failed.emit("%s Sign-In unavailable: %s" % [label, err_desc])
 				return
-			_device_code = str(data.get("device_code", ""))
-			var user_code := str(data.get("user_code", ""))
+			_device_code = _str_field(data, "device_code")
+			var user_code := _str_field(data, "user_code")
 			var meta: Dictionary = PROVIDER_META[provider]
-			var verify_url := str(data.get("verification_uri", data.get("verification_url", str(meta.get("default_verify_url", "")))))
+			var verify_url := _str_field(data, "verification_uri")
+			if verify_url == "":
+				verify_url = _str_field(data, "verification_url")
+			if verify_url == "":
+				verify_url = str(meta.get("default_verify_url", ""))
 			_device_interval = maxf(3.0, float(data.get("interval", 5.0)))
 			_device_poll_timer = _device_interval
 			_device_deadline_ms = Time.get_ticks_msec() + int(float(data.get("expires_in", 600.0)) * 1000.0)
@@ -865,35 +798,30 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300 and (data.has("access_token") or data.has("id_token")):
 				_begin_profile_resolution(provider, data)
 				return
-			var err_code := str(data.get("error", ""))
+			var err_code := _str_field(data, "error")
 			if err_code == "authorization_pending":
 				_http_stage = "device_waiting"
 			elif err_code == "slow_down":
-				_device_interval += 2.0
+				var srv_interval := float(data.get("interval", 0.0))
+				_device_interval = maxf(_device_interval + 2.0, srv_interval)
 				_http_stage = "device_waiting"
 			else:
+				var stop_desc := _str_field(data, "error_description")
+				if stop_desc == "":
+					stop_desc = err_code if err_code != "" else "network error"
 				cancel_oauth_flow()
-				auth_failed.emit("%s Sign-In stopped (%s)." % [label, str(data.get("error_description", err_code if err_code != "" else "network error"))])
+				auth_failed.emit("%s Sign-In stopped (%s)." % [label, stop_desc])
 		"token_exchange":
 			if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300 or (not data.has("access_token") and not data.has("id_token")):
+				var detail := _str_field(data, "error_description")
+				if detail == "":
+					detail = _str_field(data, "error")
+				if detail == "":
+					detail = "token exchange failed"
 				cancel_oauth_flow()
-				var detail := str(data.get("error_description", data.get("error", "token exchange failed")))
 				auth_failed.emit("%s Sign-In failed: %s" % [label, detail])
 				return
 			_begin_profile_resolution(provider, data)
-		"xbox_user_auth":
-			var xbl_token := str(data.get("Token", ""))
-			if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300 and xbl_token != "":
-				_request_xbox_xsts_token(xbl_token)
-			else:
-				_fallback_xbox_from_id_claims()
-		"xbox_xsts":
-			if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300:
-				var xprof := parse_xbox_xsts_response(data, _oauth_id_claims)
-				if not xprof.is_empty():
-					_complete_provider_login("xbox", str(xprof["sub"]), str(xprof["email"]), str(xprof["display_name"]))
-					return
-			_fallback_xbox_from_id_claims()
 		"userinfo":
 			if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
 				var fallback := parse_provider_profile(provider, _oauth_id_claims)
@@ -908,19 +836,45 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 				cancel_oauth_flow()
 				auth_failed.emit("%s profile did not include an account ID." % label)
 				return
+			if provider == "github" and str(prof["email"]) == "" and _pending_token != "":
+				_pending_profile = prof
+				_request_github_emails(_pending_token)
+				return
 			_complete_provider_login(provider, str(prof["sub"]), str(prof["email"]), str(prof["display_name"]))
+		"github_emails":
+			var best_email := pick_github_primary_email(parsed)
+			_complete_provider_login("github", str(_pending_profile.get("sub", "")), best_email, str(_pending_profile.get("display_name", "GitHub Traveller")))
+
+
+static func _str_field(data: Dictionary, key: String) -> String:
+	if not data.has(key):
+		return ""
+	var v: Variant = data[key]
+	if v == null:
+		return ""
+	if v is int or v is float:
+		var iv := int(v)
+		if is_equal_approx(float(v), float(iv)):
+			return str(iv)
+	return str(v).strip_edges()
 
 
 static func parse_provider_profile(provider: String, data: Dictionary, extra_name: String = "") -> Dictionary:
 	if data.is_empty():
 		return {}
-	var sub := str(data.get("sub", data.get("id", ""))).strip_edges()
+	var sub := _str_field(data, "sub")
+	if sub == "":
+		sub = _str_field(data, "id")
 	if sub == "":
 		return {}
-	var email := str(data.get("email", data.get("preferred_username", ""))).strip_edges().to_lower()
+	var email := _str_field(data, "email").to_lower()
+	if email == "":
+		email = _str_field(data, "preferred_username").to_lower()
 	var dname := extra_name.strip_edges()
-	if dname == "":
-		dname = str(data.get("global_name", data.get("name", data.get("username", "")))).strip_edges()
+	for field in ["global_name", "name", "username", "login"]:
+		if dname != "":
+			break
+		dname = _str_field(data, field)
 	if dname == "":
 		if email.contains("@"):
 			dname = email.split("@")[0]
@@ -929,22 +883,25 @@ static func parse_provider_profile(provider: String, data: Dictionary, extra_nam
 	return {"sub": sub, "email": email, "display_name": dname}
 
 
-static func parse_xbox_xsts_response(data: Dictionary, fallback_claims: Dictionary) -> Dictionary:
-	var dc_v: Variant = data.get("DisplayClaims", {})
-	var dc: Dictionary = dc_v as Dictionary if dc_v is Dictionary else {}
-	var xui_v: Variant = dc.get("xui", [])
-	var xui: Array = xui_v as Array if xui_v is Array else []
-	if xui.is_empty() or not (xui[0] is Dictionary):
-		return {}
-	var entry: Dictionary = xui[0] as Dictionary
-	var xid := str(entry.get("xid", entry.get("uhs", ""))).strip_edges()
-	if xid == "":
-		return {}
-	var gtg := str(entry.get("gtg", "")).strip_edges()
-	var email := str(fallback_claims.get("email", fallback_claims.get("preferred_username", ""))).strip_edges().to_lower()
-	if gtg == "":
-		gtg = str(fallback_claims.get("name", "Xbox Traveller")).strip_edges()
-	return {"sub": xid, "email": email, "display_name": gtg}
+static func pick_github_primary_email(parsed_json: Variant) -> String:
+	if not (parsed_json is Array):
+		return ""
+	var arr: Array = parsed_json as Array
+	var fallback := ""
+	for item in arr:
+		if not (item is Dictionary):
+			continue
+		var d: Dictionary = item as Dictionary
+		var em := _str_field(d, "email").to_lower()
+		if em == "":
+			continue
+		if bool(d.get("primary", false)) and bool(d.get("verified", false)):
+			return em
+		if fallback == "" and bool(d.get("verified", false)):
+			fallback = em
+		elif fallback == "":
+			fallback = em
+	return fallback
 
 
 static func decode_jwt_claims(jwt_token: String) -> Dictionary:
@@ -959,25 +916,6 @@ static func decode_jwt_claims(jwt_token: String) -> Dictionary:
 		return {}
 	var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
 	return parsed as Dictionary if parsed is Dictionary else {}
-
-
-static func _extract_apple_user_name(raw_json: String) -> String:
-	var parsed: Variant = JSON.parse_string(raw_json)
-	if not (parsed is Dictionary):
-		return ""
-	var d: Dictionary = parsed as Dictionary
-	var name_v: Variant = d.get("name", {})
-	if not (name_v is Dictionary):
-		return ""
-	var nd: Dictionary = name_v as Dictionary
-	var parts := PackedStringArray()
-	var first := str(nd.get("firstName", "")).strip_edges()
-	var last := str(nd.get("lastName", "")).strip_edges()
-	if first != "":
-		parts.append(first)
-	if last != "":
-		parts.append(last)
-	return " ".join(parts)
 
 
 static func account_uid_for(provider: String, external_sub: String) -> String:

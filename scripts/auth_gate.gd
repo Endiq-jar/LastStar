@@ -1,18 +1,15 @@
 extends CanvasLayer
 ## First-launch authentication modal (`AuthGate`, layer 115).
-## Shows Google Sign-In / Sign-Up first, followed by Apple, Facebook, Discord,
-## Microsoft, and Xbox providers, then Email + Password and Guest.
+## Shows Google Sign-In / Sign-Up first, followed by Discord and GitHub,
+## then Email + Password and Guest.
 
 signal auth_completed()
 
 const UI := preload("res://scripts/ui_style.gd")
 
 const SECONDARY_PROVIDERS := [
-	{"id": "apple", "node": "AppleSignInButton", "label": "Apple"},
-	{"id": "facebook", "node": "FacebookSignInButton", "label": "Facebook"},
-	{"id": "discord", "node": "DiscordSignInButton", "label": "Discord"},
-	{"id": "microsoft", "node": "MicrosoftSignInButton", "label": "Microsoft"},
-	{"id": "xbox", "node": "XboxSignInButton", "label": "Xbox"},
+	{"id": "discord", "node": "DiscordSignInButton", "label": "Continue with Discord"},
+	{"id": "github", "node": "GitHubSignInButton", "label": "Continue with GitHub"},
 ]
 
 var _auth: Node
@@ -182,9 +179,9 @@ func _build_ui() -> void:
 
 	var social_grid := GridContainer.new()
 	social_grid.name = "SocialProvidersGrid"
-	social_grid.columns = 3
-	social_grid.add_theme_constant_override("h_separation", 6)
-	social_grid.add_theme_constant_override("v_separation", 6)
+	social_grid.columns = 2
+	social_grid.add_theme_constant_override("h_separation", 8)
+	social_grid.add_theme_constant_override("v_separation", 8)
 	vbox.add_child(social_grid)
 
 	for item in SECONDARY_PROVIDERS:
@@ -193,7 +190,7 @@ func _build_ui() -> void:
 		var btn := Button.new()
 		btn.name = str(spec["node"])
 		btn.text = str(spec["label"])
-		btn.custom_minimum_size = Vector2(0, 36)
+		btn.custom_minimum_size = Vector2(0, 38)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		UI.button(btn, false, true)
 		btn.pressed.connect(_on_provider_pressed.bind(pid))

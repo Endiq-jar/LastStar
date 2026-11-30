@@ -193,6 +193,7 @@ const NetworkGateScript := preload("res://scripts/network_gate.gd")
 const ImmediateBatcherScript := preload("res://scripts/performance/immediate_batcher.gd")
 const AuthManagerScript := preload("res://scripts/auth_manager.gd")
 const AuthGateScript := preload("res://scripts/auth_gate.gd")
+const DiscordRpcScript := preload("res://scripts/discord_rpc.gd")
 const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -524,6 +525,7 @@ var equipped_backpack := 0
 var _batcher: Node
 var _auth_manager: Node
 var _auth_gate: CanvasLayer
+var _discord_rpc: Node
 var _network_gate: CanvasLayer
 var _net_prev_paused := false
 var _net_prev_tree_paused := false
@@ -537,9 +539,11 @@ func _ready() -> void:
 	_setup_settings()
 	_setup_batcher()
 	_setup_auth()
+	_setup_discord_rpc()
 	_setup_network_gate()
 	reset_account_state()
 	load_collection()
+	_sync_discord_rpc()
 
 
 func _setup_batcher() -> void:
@@ -549,6 +553,36 @@ func _setup_batcher() -> void:
 
 func batcher() -> Node:
 	return _batcher
+
+
+func _setup_discord_rpc() -> void:
+	_discord_rpc = DiscordRpcScript.new()
+	add_child(_discord_rpc)
+	auth_changed.connect(_sync_discord_rpc)
+	sigils_changed.connect(_on_sigils_changed_rpc)
+	character_changed.connect(_on_character_changed_rpc)
+	waypoint_changed.connect(_on_waypoint_changed_rpc)
+
+
+func _on_sigils_changed_rpc(_collected: int, _total: int) -> void:
+	_sync_discord_rpc()
+
+
+func _on_character_changed_rpc(_index: int) -> void:
+	_sync_discord_rpc()
+
+
+func _on_waypoint_changed_rpc(_wp_name: String) -> void:
+	_sync_discord_rpc()
+
+
+func _sync_discord_rpc() -> void:
+	if _discord_rpc != null and is_instance_valid(_discord_rpc):
+		_discord_rpc.call("sync_presence")
+
+
+func discord_rpc() -> Node:
+	return _discord_rpc
 
 
 func _setup_auth() -> void:
@@ -992,6 +1026,7 @@ func set_paused(paused: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_sync_discord_rpc()
 
 
 func start_game() -> void:
@@ -1002,6 +1037,7 @@ func start_game() -> void:
 	load_collection()
 	pending_unpause = true
 	check_network_now()
+	_sync_discord_rpc()
 	get_tree().change_scene_to_file(WORLD_PATH)
 
 
@@ -1010,11 +1046,13 @@ func quit_to_menu() -> void:
 		_net_prev_paused = false
 		_net_prev_tree_paused = false
 		_net_prev_mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_sync_discord_rpc()
 		get_tree().change_scene_to_file(MENU_PATH)
 		return
 	get_tree().paused = false
 	is_paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_sync_discord_rpc()
 	get_tree().change_scene_to_file(MENU_PATH)
 
 

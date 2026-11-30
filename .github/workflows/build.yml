@@ -702,28 +702,21 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
           } >> "$GITHUB_ENV"
 
-      - name: Embed Gemini NPC & OAuth provider keys if secrets set
+      - name: Embed Gemini NPC & OAuth/Discord RPC keys if secrets set
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
-          APPLE_CLIENT_ID: ${{ secrets.APPLE_CLIENT_ID }}
-          APPLE_CLIENT_SECRET: ${{ secrets.APPLE_CLIENT_SECRET }}
-          APPLE_REDIRECT_URI: ${{ secrets.APPLE_REDIRECT_URI }}
-          FACEBOOK_CLIENT_ID: ${{ secrets.FACEBOOK_CLIENT_ID }}
-          FACEBOOK_CLIENT_SECRET: ${{ secrets.FACEBOOK_CLIENT_SECRET }}
-          FACEBOOK_REDIRECT_URI: ${{ secrets.FACEBOOK_REDIRECT_URI }}
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
           DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
           DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI }}
-          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
-          MICROSOFT_REDIRECT_URI: ${{ secrets.MICROSOFT_REDIRECT_URI }}
-          XBOX_CLIENT_ID: ${{ secrets.XBOX_CLIENT_ID }}
-          XBOX_CLIENT_SECRET: ${{ secrets.XBOX_CLIENT_SECRET }}
-          XBOX_REDIRECT_URI: ${{ secrets.XBOX_REDIRECT_URI }}
+          GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          GH_OAUTH_REDIRECT_URI: ${{ secrets.GH_OAUTH_REDIRECT_URI }}
+          DISCORD_RPC_APP_ID: ${{ secrets.DISCORD_RPC_APP_ID }}
+          DISCORD_RPC_RELAY_URL: ${{ secrets.DISCORD_RPC_RELAY_URL }}
         run: |
           python3 - <<'EOF'
           import json, os
@@ -735,14 +728,15 @@ jobs:
           else:
               print("::notice::No GEMINI_API_KEY secret set - offline fallback active.")
           providers = {}
-          for p in ["google", "apple", "facebook", "discord", "microsoft", "xbox"]:
-              up = p.upper()
-              cid = (os.environ.get(up + "_CLIENT_ID") or "").strip()
-              csec = (os.environ.get(up + "_CLIENT_SECRET") or "").strip()
-              ruri = (os.environ.get(up + "_REDIRECT_URI") or "").strip()
+          for p, prefix in [("google", "GOOGLE"), ("discord", "DISCORD"), ("github", "GH_OAUTH")]:
+              cid = (os.environ.get(prefix + "_CLIENT_ID") or "").strip()
+              csec = (os.environ.get(prefix + "_CLIENT_SECRET") or "").strip()
+              ruri = (os.environ.get(prefix + "_REDIRECT_URI") or "").strip()
               if cid:
                   providers[p] = {"client_id": cid, "client_secret": csec, "redirect_uri": ruri}
-          if providers:
+          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "").strip()
+          rpc_relay = (os.environ.get("DISCORD_RPC_RELAY_URL") or "").strip()
+          if providers or rpc_app or rpc_relay:
               with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:
                   fh.write(
                       "extends RefCounted\n"
@@ -750,8 +744,10 @@ jobs:
                       "static func provider_config(provider: String) -> Dictionary:\n\treturn CONFIG.get(provider, {})\n"
                       "static func client_id() -> String:\n\treturn str(provider_config(\"google\").get(\"client_id\", \"\"))\n"
                       "static func client_secret() -> String:\n\treturn str(provider_config(\"google\").get(\"client_secret\", \"\"))\n"
+                      "static func discord_rpc_app_id() -> String:\n\treturn " + json.dumps(rpc_app) + "\n"
+                      "static func discord_rpc_relay_url() -> String:\n\treturn " + json.dumps(rpc_relay) + "\n"
                   )
-              print("::notice::OAuth providers embedded: " + ", ".join(sorted(providers.keys())))
+              print("::notice::OAuth/RPC config embedded: " + ", ".join(sorted(providers.keys()) or ["discord_rpc"]))
           else:
               print("::notice::No OAuth client secrets set - Email/Password and Guest active.")
           EOF
@@ -952,41 +948,46 @@ jobs:
           mkdir -p "$HOME/.local/share/godot/export_templates"
           ln -sfn /opt/godot-templates "$HOME/.local/share/godot/export_templates/${GODOT_VERSION_DIR}"
 
-      - name: Build Rust GDExtension (Linux x86_64)
+      - name: Build Rust GDExtension (Linux x86_64 + Windows x64/x86)
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
           export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v cargo >/dev/null 2>&1; then
             curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
+          rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
           cargo build --manifest-path rust/Cargo.toml --release
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+            cargo build --manifest-path rust/Cargo.toml --release --target x86_64-pc-windows-gnu
+          CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER=i686-w64-mingw32-gcc \
+            cargo build --manifest-path rust/Cargo.toml --release --target i686-pc-windows-gnu
           mkdir -p addons/laststar_native/bin
           cp rust/target/release/liblaststar_native.so \
             addons/laststar_native/bin/liblaststar_native.linux.x86_64.so
+          cp rust/target/x86_64-pc-windows-gnu/release/laststar_native.dll \
+            addons/laststar_native/bin/liblaststar_native.windows.x86_64.dll
+          cp rust/target/i686-pc-windows-gnu/release/laststar_native.dll \
+            addons/laststar_native/bin/liblaststar_native.windows.i686.dll
+          ls -lh addons/laststar_native/bin
 
-      - name: Embed Gemini NPC & OAuth provider keys if secrets set
+      - name: Embed Gemini NPC & OAuth/Discord RPC keys if secrets set
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
-          APPLE_CLIENT_ID: ${{ secrets.APPLE_CLIENT_ID }}
-          APPLE_CLIENT_SECRET: ${{ secrets.APPLE_CLIENT_SECRET }}
-          APPLE_REDIRECT_URI: ${{ secrets.APPLE_REDIRECT_URI }}
-          FACEBOOK_CLIENT_ID: ${{ secrets.FACEBOOK_CLIENT_ID }}
-          FACEBOOK_CLIENT_SECRET: ${{ secrets.FACEBOOK_CLIENT_SECRET }}
-          FACEBOOK_REDIRECT_URI: ${{ secrets.FACEBOOK_REDIRECT_URI }}
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
           DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
           DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI }}
-          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
-          MICROSOFT_REDIRECT_URI: ${{ secrets.MICROSOFT_REDIRECT_URI }}
-          XBOX_CLIENT_ID: ${{ secrets.XBOX_CLIENT_ID }}
-          XBOX_CLIENT_SECRET: ${{ secrets.XBOX_CLIENT_SECRET }}
-          XBOX_REDIRECT_URI: ${{ secrets.XBOX_REDIRECT_URI }}
+          GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          GH_OAUTH_REDIRECT_URI: ${{ secrets.GH_OAUTH_REDIRECT_URI }}
+          DISCORD_RPC_APP_ID: ${{ secrets.DISCORD_RPC_APP_ID }}
+          DISCORD_RPC_RELAY_URL: ${{ secrets.DISCORD_RPC_RELAY_URL }}
         run: |
           python3 - <<'EOF'
           import json, os
@@ -998,14 +999,15 @@ jobs:
           else:
               print("::notice::No GEMINI_API_KEY secret set - offline fallback active.")
           providers = {}
-          for p in ["google", "apple", "facebook", "discord", "microsoft", "xbox"]:
-              up = p.upper()
-              cid = (os.environ.get(up + "_CLIENT_ID") or "").strip()
-              csec = (os.environ.get(up + "_CLIENT_SECRET") or "").strip()
-              ruri = (os.environ.get(up + "_REDIRECT_URI") or "").strip()
+          for p, prefix in [("google", "GOOGLE"), ("discord", "DISCORD"), ("github", "GH_OAUTH")]:
+              cid = (os.environ.get(prefix + "_CLIENT_ID") or "").strip()
+              csec = (os.environ.get(prefix + "_CLIENT_SECRET") or "").strip()
+              ruri = (os.environ.get(prefix + "_REDIRECT_URI") or "").strip()
               if cid:
                   providers[p] = {"client_id": cid, "client_secret": csec, "redirect_uri": ruri}
-          if providers:
+          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "").strip()
+          rpc_relay = (os.environ.get("DISCORD_RPC_RELAY_URL") or "").strip()
+          if providers or rpc_app or rpc_relay:
               with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:
                   fh.write(
                       "extends RefCounted\n"
@@ -1013,8 +1015,10 @@ jobs:
                       "static func provider_config(provider: String) -> Dictionary:\n\treturn CONFIG.get(provider, {})\n"
                       "static func client_id() -> String:\n\treturn str(provider_config(\"google\").get(\"client_id\", \"\"))\n"
                       "static func client_secret() -> String:\n\treturn str(provider_config(\"google\").get(\"client_secret\", \"\"))\n"
+                      "static func discord_rpc_app_id() -> String:\n\treturn " + json.dumps(rpc_app) + "\n"
+                      "static func discord_rpc_relay_url() -> String:\n\treturn " + json.dumps(rpc_relay) + "\n"
                   )
-              print("::notice::OAuth providers embedded: " + ", ".join(sorted(providers.keys())))
+              print("::notice::OAuth/RPC config embedded: " + ", ".join(sorted(providers.keys()) or ["discord_rpc"]))
           else:
               print("::notice::No OAuth client secrets set - Email/Password and Guest active.")
           EOF
