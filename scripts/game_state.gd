@@ -569,6 +569,10 @@ func auth_gate() -> CanvasLayer:
 	return _auth_gate
 
 
+func is_automated_env() -> bool:
+	return _auth_gate != null and bool(_auth_gate.call("_is_automated_env"))
+
+
 func is_authenticated() -> bool:
 	return _auth_manager != null and bool(_auth_manager.call("is_signed_in"))
 

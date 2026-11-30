@@ -448,6 +448,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _instance == self:
 		_instance = null
+	clear_caches()
 
 
 static func ensure() -> Node:

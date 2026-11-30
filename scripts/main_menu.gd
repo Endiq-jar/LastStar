@@ -101,7 +101,7 @@ func _on_account_pressed() -> void:
 
 
 func _open_home_page(page: String) -> void:
-	if not Game.is_authenticated() and DisplayServer.get_name() != "headless":
+	if not Game.is_authenticated() and not Game.is_automated_env():
 		Game.ensure_authenticated()
 		return
 	_home_menu.call("open_menu", page)
@@ -168,7 +168,7 @@ func _fill_party() -> void:
 
 
 func _on_start() -> void:
-	if not Game.is_authenticated() and DisplayServer.get_name() != "headless":
+	if not Game.is_authenticated() and not Game.is_automated_env():
 		Game.ensure_authenticated()
 		return
 	Game.start_game()
