@@ -137,7 +137,7 @@ func _process(delta: float) -> void:
 				sh += 30.0
 			Game.grant_shield(sh, 10.0)
 			Game.add_energy(6.0)
-			FX.ring_burst(get_parent(), player.global_position + Vector3(0, 1.0, 0), Color(0.72, 0.92, 1.0), 1.35)
+			FX.ring_burst(get_parent(), _player_ref.global_position + Vector3(0, 1.0, 0), Color(0.72, 0.92, 1.0), 1.35)
 			Game.toast.emit("Prism's Refracted Aegis: +%d Shield" % int(sh))
 		"nox":
 			var poise_dmg := 65.0 if awakened else 40.0
@@ -158,7 +158,7 @@ func _process(delta: float) -> void:
 				Game.grant_shield(25.0, 8.0)
 			if nearest.has_method("take_stagger"):
 				nearest.call("take_stagger", 45.0 if awakened else 25.0)
-			FX.shockwave(get_parent(), player.global_position, Color(0.84, 0.72, 0.44))
+			FX.shockwave(get_parent(), _player_ref.global_position, Color(0.84, 0.72, 0.44))
 			Game.toast.emit("Delve's Keystone Ward: +%d HP" % int(heal_amt))
 		"aster":
 			var mult := (1.85 if active.has("prism") else 1.4) * (1.25 if awakened else 1.0)

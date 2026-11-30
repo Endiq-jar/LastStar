@@ -9,7 +9,7 @@ var _terrain_ref: Node
 func _ready() -> void:
 	set("site_id", "tidefall")
 	set("resident_index", 0)
-	solid_body = false
+	set("solid_body", false)
 	super._ready()
 	Game.collection_changed.connect(_sync_following)
 	_sync_following()

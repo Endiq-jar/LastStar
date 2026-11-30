@@ -116,12 +116,12 @@ func _ready() -> void:
 	collision_mask = 1
 	# Steep mountain traversal: allow climbing up to 62 deg slopes smoothly,
 	# stay snapped over crests, and maintain safe capsule margin on low-FPS frames.
-	floor_max_angle = deg_to_rad(62.0)
-	floor_snap_length = 0.45
-	floor_stop_on_slope = true
-	floor_constant_speed = true
-	safe_margin = 0.03
-	max_slides = 6
+	self.floor_max_angle = deg_to_rad(62.0)
+	self.floor_snap_length = 0.45
+	self.floor_stop_on_slope = true
+	self.floor_constant_speed = true
+	self.safe_margin = 0.03
+	self.max_slides = 6
 	_spawn_origin = global_position
 	# Snap onto the actual ground, deferred: the physics space is not queryable
 	# until the body has entered the tree and a physics frame has run. The world
