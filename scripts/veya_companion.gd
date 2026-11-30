@@ -17,6 +17,7 @@ func _ready() -> void:
 
 
 func _sync_following() -> void:
+	_scan_clock = 0.0
 	var following := bool(Game.guard_story.get("veya_following", false)) and int(Game.guard_story.get("wander_story_stage", 0)) == 4
 	visible = following
 	set_process(following)
@@ -51,6 +52,7 @@ func _process(delta: float) -> void:
 		ray.exclude = [_player_ref.get_rid()]
 		if not _player_ref.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): continue
 		_support_cooldown = 22.0
+		_scan_clock = 0.0
 		var bond := Game.companion_bond("veya")
 		foe.call("apply_slow", 6.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (5.0 if bond >= 4 else 4.0))
 		if bond >= 4 and foe.has_method("take_stagger"):

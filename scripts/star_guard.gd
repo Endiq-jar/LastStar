@@ -48,6 +48,7 @@ func _ready() -> void:
 
 
 func _sync_following() -> void:
+	_scan_clock = 0.0
 	if _label == null: return
 	var following := bool(Game.guard_story.get("ilyra_following", false))
 	_label.text = "Ilyra · travelling companion\nF / Talk" if following else "Star Guard Ilyra\nTalk: F or Talk button"
@@ -84,6 +85,7 @@ func _process(delta: float) -> void:
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy as Node3D).global_position.distance_squared_to(_player_ref.global_position) < 256.0:
 			_support_cooldown = 18.0
+			_scan_clock = 0.0
 			var bond := Game.companion_bond("ilyra")
 			var amount := 145.0 if int(Game.guard_story.get("concord_stage", 0)) == 4 else (125.0 if bond >= 3 else (105.0 if bond >= 2 else 75.0))
 			Game.heal(amount)

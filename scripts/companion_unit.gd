@@ -62,6 +62,7 @@ func _ready() -> void:
 
 
 func _sync_following() -> void:
+	_scan_clock = 0.0
 	var active := Game.active_companions()
 	var idx := active.find(companion_id)
 	var following := idx >= 0
@@ -110,6 +111,7 @@ func _process(delta: float) -> void:
 	var nearest := _nearest_foe(_player_ref.global_position, 14.0)
 	if nearest == null:
 		return
+	_scan_clock = 0.0
 	var bond := Game.companion_bond(companion_id)
 	var awakened := bond >= 4
 	var active := Game.active_companions()
