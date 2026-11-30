@@ -3565,6 +3565,8 @@ func _run() -> void:
 			Game.settlement_quests = previous
 	_log("INFO" if quest_box_ok else "FAIL", "quest button and five NPC quests=%s" % str(quest_box_ok))
 
+	_check_physics_water_and_perf(world)
+
 	await _verify_expansion_systems(world, hud)
 
 	# --- pixel checks -----------------------------------------------------
@@ -3912,8 +3914,6 @@ func _run() -> void:
 	# further out than that has bare terrain in the foreground - which is why
 	# every beauty frame so far showed a smooth green slope with no grass on it,
 	# while the gameplay frame was full of it.
-	_check_physics_water_and_perf(world)
-
 	var eye := Vector3(-34.0, 0.0, -30.0)
 	var terrain_node_2 := world.get_node_or_null("Terrain")
 	if terrain_node_2 != null and terrain_node_2.has_method("get_height_at"):
@@ -4481,15 +4481,18 @@ func _check_world_scale(world: Node) -> void:
 	# Biomes are anchored away from the starting meadow and share the shader's
 	# parameters. They do not alter collision heights or saved world positions.
 	var biome_data = load("res://scripts/biome_regions.gd")
-	var biome_ok: bool = terrain.call("biome_at", 0.0, 0.0) == "meadow"
+	var meadow_ok: bool = terrain.call("biome_at", 0.0, 0.0) == "meadow"
+	var regions_ok := true
 	for biome_name in biome_data.REGIONS:
 		var region: Vector3 = biome_data.REGIONS[biome_name]
-		biome_ok = biome_ok and terrain.call("biome_at", region.x, region.y) == biome_name
+		regions_ok = regions_ok and terrain.call("biome_at", region.x, region.y) == biome_name
 		var terrain_material: ShaderMaterial = terrain.get("_material")
-		biome_ok = biome_ok and terrain_material != null and terrain_material.get_shader_parameter("region_" + str(biome_name)) == region
-	biome_ok = biome_ok and bool(terrain.call("is_underwater", biome_data.TIDAL.x, biome_data.TIDAL.y))
+		regions_ok = regions_ok and terrain_material != null and terrain_material.get_shader_parameter("region_" + str(biome_name)) == region
+	var tidal_ok := bool(terrain.call("is_underwater", biome_data.TIDAL.x, biome_data.TIDAL.y))
 	var pine_layer := world.get_node_or_null("Veg_northern_pines")
 	var crystal_layer := world.get_node_or_null("FantasyCrystals")
+	var pines_ok := false
+	var crystals_ok := false
 	if pine_layer != null and crystal_layer != null:
 		var taiga_key := Vector2i(floori(biome_data.TAIGA.x / 26.0), floori(biome_data.TAIGA.y / 26.0))
 		var fantasy_key := Vector2i(floori(biome_data.FANTASY.x / 48.0), floori(biome_data.FANTASY.y / 48.0))
@@ -4497,10 +4500,11 @@ func _check_world_scale(world: Node) -> void:
 			for dx in range(-1, 2):
 				pine_layer.call("_build_chunk", taiga_key + Vector2i(dx, dz))
 				crystal_layer.call("_build", fantasy_key + Vector2i(dx, dz))
-		biome_ok = biome_ok and not (pine_layer.get("_chunks") as Dictionary).is_empty() and not (crystal_layer.get("_chunks") as Dictionary).is_empty()
-	else:
-		biome_ok = false
-	_log("INFO" if biome_ok else "FAIL", "snow, savanna, taiga, tidal and fantasy regions, meadow, water and streamed scenery=%s" % str(biome_ok))
+		pines_ok = not (pine_layer.get("_chunks") as Dictionary).is_empty()
+		crystals_ok = not (crystal_layer.get("_chunks") as Dictionary).is_empty()
+	var biome_ok := meadow_ok and regions_ok and tidal_ok and pines_ok and crystals_ok
+	_log("INFO" if biome_ok else "FAIL", "snow, savanna, taiga, tidal and fantasy regions, meadow, water and streamed scenery=%s (meadow=%s regions=%s tidal=%s pines=%s crystals=%s)" % [
+		str(biome_ok), str(meadow_ok), str(regions_ok), str(tidal_ok), str(pines_ok), str(crystals_ok)])
 
 	# Playable interior: flat-or-hilly, not a wall, a kilometre out in four
 	# directions.
