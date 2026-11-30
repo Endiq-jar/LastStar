@@ -1,10 +1,19 @@
 extends CanvasLayer
 ## First-launch authentication modal (`AuthGate`, layer 115).
-## Shows Google Sign-In / Sign-Up first, followed by Email + Password and Guest.
+## Shows Google Sign-In / Sign-Up first, followed by Apple, Facebook, Discord,
+## Microsoft, and Xbox providers, then Email + Password and Guest.
 
 signal auth_completed()
 
 const UI := preload("res://scripts/ui_style.gd")
+
+const SECONDARY_PROVIDERS := [
+	{"id": "apple", "node": "AppleSignInButton", "label": "Apple"},
+	{"id": "facebook", "node": "FacebookSignInButton", "label": "Facebook"},
+	{"id": "discord", "node": "DiscordSignInButton", "label": "Discord"},
+	{"id": "microsoft", "node": "MicrosoftSignInButton", "label": "Microsoft"},
+	{"id": "xbox", "node": "XboxSignInButton", "label": "Xbox"},
+]
 
 var _auth: Node
 var _allow_cancel := false
@@ -12,8 +21,11 @@ var _signup_mode := false
 var _device_verify_url := ""
 
 var _panel: PanelContainer
+var _scroll: ScrollContainer
 var _google_btn: Button
+var _provider_buttons: Dictionary = {}
 var _device_box: VBoxContainer
+var _device_hint: Label
 var _device_code_label: Label
 var _sign_in_tab: Button
 var _sign_up_tab: Button
@@ -33,6 +45,12 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	_build_ui()
+	_sync_panel_height()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_SIZE_CHANGED and _scroll != null:
+		_sync_panel_height()
 
 
 func setup(auth_manager: Node) -> void:
@@ -43,7 +61,7 @@ func setup(auth_manager: Node) -> void:
 		_auth.connect("auth_succeeded", _on_auth_succeeded)
 		_auth.connect("auth_failed", _on_auth_failed)
 		_auth.connect("auth_status", _on_auth_status)
-		_auth.connect("google_device_code_ready", _on_device_code_ready)
+		_auth.connect("device_code_ready", _on_device_code_ready)
 
 
 func open_gate(allow_cancel: bool = false) -> void:
@@ -53,6 +71,7 @@ func open_gate(allow_cancel: bool = false) -> void:
 	_cancel_btn.visible = allow_cancel
 	_device_box.visible = false
 	_device_verify_url = ""
+	_sync_panel_height()
 	var guest_active := _auth != null and bool(_auth.call("is_guest"))
 	_upgrade_check.visible = guest_active
 	_upgrade_check.button_pressed = guest_active
@@ -66,9 +85,22 @@ func open_gate(allow_cancel: bool = false) -> void:
 
 func close_gate() -> void:
 	if _auth != null:
-		_auth.call("cancel_google_flow")
+		_auth.call("cancel_oauth_flow")
 	_device_box.visible = false
 	visible = false
+
+
+func _sync_panel_height() -> void:
+	if _scroll == null or not is_inside_tree():
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var view_size := vp.get_visible_rect().size
+	var target_w := clampf(view_size.x - 48.0, 310.0, 440.0)
+	var target_h := clampf(view_size.y - 56.0, 320.0, 620.0)
+	_panel.custom_minimum_size = Vector2(target_w, 0.0)
+	_scroll.custom_minimum_size = Vector2(target_w - 32.0, target_h)
 
 
 func _is_automated_env() -> bool:
@@ -108,25 +140,26 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.name = "AuthPanel"
-	_panel.custom_minimum_size = Vector2(400, 0)
+	_panel.custom_minimum_size = Vector2(440, 0)
 	_panel.add_theme_stylebox_override("panel", UI.panel(24.0, 0.96))
 	center.add_child(_panel)
 
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(368, 0)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_panel.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.custom_minimum_size = Vector2(408, 540)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_panel.add_child(_scroll)
 
 	var vbox := VBoxContainer.new()
+	vbox.name = "AuthFormVBox"
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_theme_constant_override("separation", 10)
-	scroll.add_child(vbox)
+	vbox.add_theme_constant_override("separation", 9)
+	_scroll.add_child(vbox)
 
 	var title := Label.new()
 	title.text = "Sign in to LastStar"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", 23)
 	title.add_theme_color_override("font_color", UI.ACCENT)
 	vbox.add_child(title)
 
@@ -141,23 +174,44 @@ func _build_ui() -> void:
 	_google_btn = Button.new()
 	_google_btn.name = "GoogleSignInButton"
 	_google_btn.text = "Continue with Google"
-	_google_btn.custom_minimum_size = Vector2(0, 46)
+	_google_btn.custom_minimum_size = Vector2(0, 44)
 	UI.button(_google_btn, true)
-	_google_btn.pressed.connect(_on_google_pressed)
+	_google_btn.pressed.connect(_on_provider_pressed.bind("google"))
+	_provider_buttons["google"] = _google_btn
 	vbox.add_child(_google_btn)
+
+	var social_grid := GridContainer.new()
+	social_grid.name = "SocialProvidersGrid"
+	social_grid.columns = 3
+	social_grid.add_theme_constant_override("h_separation", 6)
+	social_grid.add_theme_constant_override("v_separation", 6)
+	vbox.add_child(social_grid)
+
+	for item in SECONDARY_PROVIDERS:
+		var spec: Dictionary = item as Dictionary
+		var pid := str(spec["id"])
+		var btn := Button.new()
+		btn.name = str(spec["node"])
+		btn.text = str(spec["label"])
+		btn.custom_minimum_size = Vector2(0, 36)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UI.button(btn, false, true)
+		btn.pressed.connect(_on_provider_pressed.bind(pid))
+		_provider_buttons[pid] = btn
+		social_grid.add_child(btn)
 
 	_device_box = VBoxContainer.new()
 	_device_box.visible = false
 	_device_box.add_theme_constant_override("separation", 6)
 	vbox.add_child(_device_box)
 
-	var dev_hint := Label.new()
-	dev_hint.text = "Enter this code on Google's verification page (copied to clipboard):"
-	dev_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	dev_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dev_hint.add_theme_font_size_override("font_size", 12)
-	dev_hint.add_theme_color_override("font_color", UI.TEXT)
-	_device_box.add_child(dev_hint)
+	_device_hint = Label.new()
+	_device_hint.text = "Enter this code on the verification page (copied to clipboard):"
+	_device_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_device_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_device_hint.add_theme_font_size_override("font_size", 12)
+	_device_hint.add_theme_color_override("font_color", UI.TEXT)
+	_device_box.add_child(_device_hint)
 
 	_device_code_label = Label.new()
 	_device_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -169,17 +223,17 @@ func _build_ui() -> void:
 	dev_row.add_theme_constant_override("separation", 8)
 	_device_box.add_child(dev_row)
 	var open_dev := Button.new()
-	open_dev.text = "Open Google Sign-In"
+	open_dev.text = "Open Sign-In Page"
 	open_dev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	open_dev.custom_minimum_size = Vector2(0, 38)
+	open_dev.custom_minimum_size = Vector2(0, 36)
 	UI.button(open_dev, true)
 	open_dev.pressed.connect(_open_device_url)
 	dev_row.add_child(open_dev)
 	var cancel_dev := Button.new()
 	cancel_dev.text = "Cancel"
-	cancel_dev.custom_minimum_size = Vector2(92, 38)
+	cancel_dev.custom_minimum_size = Vector2(92, 36)
 	UI.button(cancel_dev)
-	cancel_dev.pressed.connect(_cancel_google)
+	cancel_dev.pressed.connect(_cancel_oauth)
 	dev_row.add_child(cancel_dev)
 
 	var divider := Label.new()
@@ -195,27 +249,27 @@ func _build_ui() -> void:
 	_sign_in_tab = Button.new()
 	_sign_in_tab.text = "Sign In"
 	_sign_in_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sign_in_tab.custom_minimum_size = Vector2(0, 38)
+	_sign_in_tab.custom_minimum_size = Vector2(0, 36)
 	_sign_in_tab.pressed.connect(_set_signup_mode.bind(false))
 	mode_row.add_child(_sign_in_tab)
 	_sign_up_tab = Button.new()
 	_sign_up_tab.text = "Create Account"
 	_sign_up_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sign_up_tab.custom_minimum_size = Vector2(0, 38)
+	_sign_up_tab.custom_minimum_size = Vector2(0, 36)
 	_sign_up_tab.pressed.connect(_set_signup_mode.bind(true))
 	mode_row.add_child(_sign_up_tab)
 
 	_name_input = LineEdit.new()
 	_name_input.name = "DisplayNameInput"
 	_name_input.placeholder_text = "Display name (optional)"
-	_name_input.custom_minimum_size = Vector2(0, 40)
+	_name_input.custom_minimum_size = Vector2(0, 38)
 	_style_line_edit(_name_input)
 	vbox.add_child(_name_input)
 
 	_email_input = LineEdit.new()
 	_email_input.name = "EmailInput"
 	_email_input.placeholder_text = "Email address"
-	_email_input.custom_minimum_size = Vector2(0, 40)
+	_email_input.custom_minimum_size = Vector2(0, 38)
 	_style_line_edit(_email_input)
 	vbox.add_child(_email_input)
 
@@ -223,7 +277,7 @@ func _build_ui() -> void:
 	_password_input.name = "PasswordInput"
 	_password_input.placeholder_text = "Password (6+ characters)"
 	_password_input.secret = true
-	_password_input.custom_minimum_size = Vector2(0, 40)
+	_password_input.custom_minimum_size = Vector2(0, 38)
 	_style_line_edit(_password_input)
 	_password_input.text_submitted.connect(_on_password_submitted)
 	vbox.add_child(_password_input)
@@ -245,7 +299,7 @@ func _build_ui() -> void:
 
 	_submit_btn = Button.new()
 	_submit_btn.name = "EmailSubmitButton"
-	_submit_btn.custom_minimum_size = Vector2(0, 44)
+	_submit_btn.custom_minimum_size = Vector2(0, 42)
 	UI.button(_submit_btn, true)
 	_submit_btn.pressed.connect(_on_email_submit)
 	vbox.add_child(_submit_btn)
@@ -253,7 +307,7 @@ func _build_ui() -> void:
 	_guest_btn = Button.new()
 	_guest_btn.name = "GuestButton"
 	_guest_btn.text = "Continue as Guest"
-	_guest_btn.custom_minimum_size = Vector2(0, 40)
+	_guest_btn.custom_minimum_size = Vector2(0, 38)
 	UI.button(_guest_btn, false)
 	_guest_btn.pressed.connect(_on_guest_pressed)
 	vbox.add_child(_guest_btn)
@@ -261,7 +315,7 @@ func _build_ui() -> void:
 	_cancel_btn = Button.new()
 	_cancel_btn.name = "CancelAuthButton"
 	_cancel_btn.text = "Back"
-	_cancel_btn.custom_minimum_size = Vector2(0, 38)
+	_cancel_btn.custom_minimum_size = Vector2(0, 36)
 	_cancel_btn.visible = false
 	UI.button(_cancel_btn, false)
 	_cancel_btn.pressed.connect(close_gate)
@@ -273,13 +327,13 @@ func _build_ui() -> void:
 func _style_line_edit(field: LineEdit) -> void:
 	field.add_theme_color_override("font_color", UI.TEXT)
 	field.add_theme_color_override("font_placeholder_color", Color(0.70, 0.72, 0.85, 0.55))
-	field.add_theme_font_size_override("font_size", 15)
+	field.add_theme_font_size_override("font_size", 14)
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(0.08, 0.09, 0.16, 0.92)
 	box.border_color = Color(0.45, 0.42, 0.65, 0.45)
 	box.set_border_width_all(1)
 	box.set_corner_radius_all(10)
-	box.set_content_margin_all(10)
+	box.set_content_margin_all(9)
 	field.add_theme_stylebox_override("normal", box)
 	field.add_theme_stylebox_override("focus", box)
 
@@ -300,18 +354,21 @@ func _show_message(msg: String, is_error: bool) -> void:
 	_status_label.visible = msg != ""
 
 
-func _on_google_pressed() -> void:
+func _on_provider_pressed(provider: String) -> void:
 	if _auth == null:
 		return
-	_show_message("Starting Google Sign-In...", false)
-	_auth.call("start_google_sign_in")
+	var label := str(_auth.call("display_label_for", provider))
+	_show_message("Starting %s Sign-In..." % label, false)
+	_auth.call("start_provider_sign_in", provider)
 
 
-func _on_device_code_ready(user_code: String, verification_url: String) -> void:
+func _on_device_code_ready(provider: String, user_code: String, verification_url: String) -> void:
 	_device_verify_url = verification_url
 	_device_code_label.text = user_code
+	var label := str(_auth.call("display_label_for", provider)) if _auth != null else provider.capitalize()
+	_device_hint.text = "Enter this code on %s's verification page (copied to clipboard):" % label
 	_device_box.visible = true
-	_show_message("Waiting for Google approval...", false)
+	_show_message("Waiting for %s approval..." % label, false)
 
 
 func _open_device_url() -> void:
@@ -319,9 +376,9 @@ func _open_device_url() -> void:
 		OS.shell_open(_device_verify_url)
 
 
-func _cancel_google() -> void:
+func _cancel_oauth() -> void:
 	if _auth != null:
-		_auth.call("cancel_google_flow")
+		_auth.call("cancel_oauth_flow")
 	_device_box.visible = false
 	_show_message("", false)
 
@@ -361,3 +418,7 @@ func _on_auth_failed(message: String) -> void:
 
 func _on_auth_status(message: String) -> void:
 	_show_message(message, false)
+
+
+func provider_buttons() -> Dictionary:
+	return _provider_buttons.duplicate()

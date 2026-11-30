@@ -5698,9 +5698,44 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 	if auth_ok:
 		var agate := Game.auth_gate()
 		var g_btn := agate.find_child("GoogleSignInButton", true, false) as Control
+		var social_grid := agate.find_child("SocialProvidersGrid", true, false) as Control
 		var e_inp := agate.find_child("EmailInput", true, false) as Control
 		var guest_btn := agate.find_child("GuestButton", true, false) as Control
-		auth_ok = g_btn != null and e_inp != null and guest_btn != null and g_btn.get_index() < e_inp.get_index() and e_inp.get_index() < guest_btn.get_index()
+		var pbtns: Dictionary = agate.call("provider_buttons")
+		var all_providers := ["google", "apple", "facebook", "discord", "microsoft", "xbox"]
+		for pid in all_providers:
+			if not pbtns.has(pid) or pbtns[pid] == null:
+				auth_ok = false
+		auth_ok = auth_ok and g_btn != null and social_grid != null and e_inp != null and guest_btn != null and g_btn.get_index() < social_grid.get_index() and social_grid.get_index() < e_inp.get_index() and e_inp.get_index() < guest_btn.get_index()
+		var uids := {}
+		for pid in all_providers:
+			var puid := str(auth_mgr_script.call("account_uid_for", pid, "same_sub_123"))
+			if puid == "" or uids.has(puid):
+				auth_ok = false
+			uids[puid] = true
+		var sample_claims_json := "{\"sub\":\"apple_u1\",\"email\":\"pilot@example.com\"}"
+		var sample_b64 := Marshalls.raw_to_base64(sample_claims_json.to_utf8_buffer()).replace("+", "-").replace("/", "_").rstrip("=")
+		var jwt_decoded: Dictionary = auth_mgr_script.call("decode_jwt_claims", "hdr.%s.sig" % sample_b64)
+		var apple_prof: Dictionary = auth_mgr_script.call("parse_provider_profile", "apple", jwt_decoded, "Aria Vance")
+		var form_req := "POST /callback HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 28\r\n\r\ncode=abc123&state=st99&x=123"
+		var parsed_cb: Dictionary = auth_mgr_script.call("parse_oauth_callback_request", form_req)
+		var cb_params: Dictionary = parsed_cb.get("params", {})
+		var xbox_prof: Dictionary = auth_mgr_script.call("parse_xbox_xsts_response", {"DisplayClaims": {"xui": [{"xid": "25351234", "gtg": "StarRanger9"}]}}, {"email": "xb@example.com"})
+		var discord_prof: Dictionary = auth_mgr_script.call("parse_provider_profile", "discord", {"id": "998877", "global_name": "Nyx", "email": "nyx@example.com"})
+		var fb_prof: Dictionary = auth_mgr_script.call("parse_provider_profile", "facebook", {"id": "445566", "name": "Sol", "email": "sol@example.com"})
+		var ms_prof: Dictionary = auth_mgr_script.call("parse_provider_profile", "microsoft", {"sub": "ms-11", "name": "Kael", "email": "kael@example.com"})
+		var get_cb: Dictionary = auth_mgr_script.call("parse_oauth_callback_request", "GET /callback?code=g_1&state=s_1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+		var get_params: Dictionary = get_cb.get("params", {})
+		var cfg_provs: PackedStringArray = auth_mgr_script.call("configured_providers")
+		auth_ok = auth_ok and str(apple_prof.get("display_name", "")) == "Aria Vance" \
+			and str(cb_params.get("code", "")) == "abc123" and str(cb_params.get("state", "")) == "st99" \
+			and str(get_params.get("code", "")) == "g_1" and str(get_params.get("state", "")) == "s_1" \
+			and str(xbox_prof.get("display_name", "")) == "StarRanger9" \
+			and str(discord_prof.get("sub", "")) == "998877" \
+			and str(fb_prof.get("sub", "")) == "445566" \
+			and str(ms_prof.get("sub", "")) == "ms-11" \
+			and str(auth_mgr_script.call("display_label_for", "xbox")) == "Xbox" \
+			and cfg_provs.size() >= 0
 		var test_auth: Node = auth_mgr_script.new()
 		add_child(test_auth)
 		await get_tree().process_frame
@@ -5718,7 +5753,7 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 		for p in [email_path, guest_path]:
 			if FileAccess.file_exists(p):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
-	_log("INFO" if auth_ok else "FAIL", "First-launch AuthGate order & per-account save isolation=%s" % str(auth_ok))
+	_log("INFO" if auth_ok else "FAIL", "First-launch AuthGate 6-provider order & per-account save isolation=%s" % str(auth_ok))
 
 	# Restore clean baseline probe state
 	Game.starlight = saved_starlight

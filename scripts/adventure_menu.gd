@@ -661,7 +661,7 @@ func _profile() -> void:
 			_line("Email: %s" % email, 15)
 		_line("Account ID: %s · Isolated save folder active" % uid, 14)
 		if bool(auth.call("is_guest")):
-			_action("Upgrade Guest / Sign in with Google or Email", _switch_account)
+			_action("Upgrade Guest / Link an Account", _switch_account)
 		else:
 			_action("Switch Account", _switch_account)
 		_action("Sign Out", _sign_out_account)
