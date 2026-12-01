@@ -14,6 +14,7 @@ const ICONS := {
 	"Shop": preload("res://icons/ui/shoppingCart.png"),
 	"Inventory": preload("res://icons/ui/menuGrid.png"),
 	"Quests": preload("res://icons/ui/book_2.png"),
+	"Map": preload("res://icons/ui/home.png"),
 	"Story": preload("res://icons/ui/book_2.png"),
 	"Wish": preload("res://icons/ui/star.png"),
 	"Level Up": preload("res://icons/ui/plus.png"),

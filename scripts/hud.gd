@@ -6,6 +6,7 @@ extends CanvasLayer
 const TOUCH := preload("res://scripts/touch_controls.gd")
 const UI := preload("res://scripts/ui_style.gd")
 const AdventureMenu := preload("res://scripts/adventure_menu.gd")
+const WorldMapDialog := preload("res://scripts/world_map_dialog.gd")
 const SETTLEMENTS := preload("res://scripts/settlement_data.gd")
 const PerformanceMonitor := preload("res://scripts/performance/performance_monitor.gd")
 ## Loaded at runtime rather than preloaded: a preload that fails to resolve
@@ -34,6 +35,7 @@ var _pause_dimmer: ColorRect
 var _quality_btn: Button
 var _perf_monitor: Control
 var _adventure_menu: Control
+var _world_map: Control
 var _toast_tween: Tween
 var _context_button: Button
 var _context_clock := 0.0
@@ -156,7 +158,7 @@ func _build() -> void:
 	# ---- top-right: compass + pause --------------------------------------
 	var top_right := HBoxContainer.new()
 	top_right.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	top_right.offset_left = -420
+	top_right.offset_left = -530
 	top_right.offset_top = 16
 	top_right.offset_right = -22
 	top_right.offset_bottom = 70
@@ -172,6 +174,15 @@ func _build() -> void:
 	_compass.add_theme_constant_override("shadow_offset_x", 2)
 	_compass.add_theme_constant_override("shadow_offset_y", 2)
 	top_right.add_child(_compass)
+
+	var map_button := Button.new()
+	map_button.name = "MapButton"
+	map_button.text = "Map"
+	map_button.custom_minimum_size = Vector2(88, 46)
+	UI.button(map_button)
+	UI.icon(map_button, "Map")
+	map_button.pressed.connect(_toggle_map)
+	top_right.add_child(map_button)
 
 	var quest_button := Button.new()
 	quest_button.name = "QuestsButton"
@@ -452,6 +463,8 @@ func _build() -> void:
 
 	_adventure_menu = AdventureMenu.new()
 	root.add_child(_adventure_menu)
+	_world_map = WorldMapDialog.new()
+	root.add_child(_world_map)
 	_update_time_display()
 
 
@@ -593,6 +606,8 @@ func _emit_action(action: String) -> void:
 func _pause() -> void:
 	if Game.has_won:
 		return
+	if _world_map != null and _world_map.visible:
+		_world_map.call("close_map")
 	_pause_dimmer.visible = true
 	_pause_panel.visible = true
 	Game.set_paused(true)
@@ -622,8 +637,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_open_adventure()
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
+		if not Game.is_paused and not Game.has_won:
+			_toggle_map()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause") and _adventure_menu != null and _adventure_menu.visible:
 		_adventure_menu.call("close_menu")
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("pause") and _world_map != null and _world_map.visible:
+		_world_map.call("close_map")
 		get_viewport().set_input_as_handled()
 		return
 	if not Game.is_paused and not Game.has_won and _spell_wheel != null:
@@ -941,6 +965,8 @@ func _on_game_won() -> void:
 
 
 func _on_cutscene_started(_id: String) -> void:
+	if _world_map != null and _world_map.visible:
+		_world_map.call("close_map")
 	if has_node("Root"):
 		get_node("Root").visible = false
 	var touch := get_node_or_null("TouchControls") as Control
@@ -957,9 +983,27 @@ func _on_cutscene_ended(_id: String) -> void:
 		touch.visible = true
 
 
+func _toggle_map() -> void:
+	if _world_map == null:
+		return
+	if _world_map.visible:
+		_world_map.call("close_map")
+	else:
+		if _adventure_menu != null and _adventure_menu.visible:
+			_adventure_menu.call("close_menu")
+		if _quest_box != null and _quest_box.visible:
+			_quest_box.visible = false
+		_world_map.call("open_map")
+
+
 func _toggle_quest_box() -> void:
-	_quest_box.visible = not _quest_box.visible
-	_refresh_quest_box()
+	if _quest_box.visible:
+		_quest_box.visible = false
+	else:
+		if _world_map != null and _world_map.visible:
+			_world_map.call("close_map")
+		_quest_box.visible = true
+		_refresh_quest_box()
 
 
 func _refresh_quest_box() -> void:
