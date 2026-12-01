@@ -919,9 +919,40 @@ func _epilogue() -> void:
 		return
 	_line("When the world lost its light, one star remembered. It was never meant to shine alone.", 20)
 	_line(Game.story_ending())
+	_action("▶ Play Grand Finale Cutscene · Renewal of Elaris", _play_grand_finale_cutscene)
 	_line("THE PROMISE CONTINUES", 22, UI.ACCENT)
 	_line("Elaris is still yours to explore. Your companions, unfinished quests and cleared Hollows remain available.")
 	_action("Return to the journey", close_menu)
+
+
+func _play_grand_finale_cutscene() -> void:
+	close_menu()
+	Game.play_cutscene("grand_finale", func():
+		Game.game_won.emit()
+	)
+
+
+func _build_cutscenes_chronicle() -> void:
+	if Game.cutscene_director == null:
+		return
+	var list: Array = Game.cutscene_director.call("all_cutscenes")
+	for cutscene in list:
+		var cid: String = str(cutscene.get("id", ""))
+		var act_name: String = str(cutscene.get("act", ""))
+		var title: String = str(cutscene.get("title", ""))
+		var desc: String = str(cutscene.get("desc", ""))
+		var hint: String = str(cutscene.get("unlock_hint", ""))
+		var unlocked: bool = Game.is_cutscene_unlocked(cid)
+		if unlocked:
+			_action("▶ Replay: %s · %s" % [act_name, title], _play_cutscene_from_menu.bind(cid))
+			_line("   %s" % desc, 13, Color(0.75, 0.75, 0.85, 0.8))
+		else:
+			_line("🔒 %s · %s — %s" % [act_name, title, hint], 13, Color(0.55, 0.55, 0.65))
+
+
+func _play_cutscene_from_menu(id: String) -> void:
+	close_menu()
+	Game.play_cutscene(id)
 
 
 func _finale_dialogue() -> void:
@@ -1291,6 +1322,9 @@ func _story() -> void:
 	if bool(Game.guard_story.get("keeper_defeated", false)):
 		_line(Game.story_ending())
 		if bool(Game.guard_story.get("homecoming_done", false)): _action("Read the completed epilogue", _select.bind("Epilogue"))
+	_line("CHRONICLE CUTSCENES", 18, UI.ACCENT)
+	_line("Relive the pivotal narrative milestones across Acts I–V:")
+	_build_cutscenes_chronicle()
 	if Game.wander != null:
 		_line("WANDER RESEARCH", 18, UI.ACCENT)
 		if not bool(Game.guard_story.get("seal_done", false)):

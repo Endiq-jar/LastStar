@@ -46,10 +46,12 @@ def main() -> int:
             srcs.extend(f for f in p.rglob("*")
                         if f.is_file() and f.suffix in SOURCE_SUFFIXES)
 
-    # glTF files reference shared textures directly; treat those as real wiring.
-    srcs.extend(pathlib.Path("assets").rglob("*.gltf"))
+    # glTF files reference shared textures directly; treat those as real wiring for asset checks.
+    gltf_srcs = list(pathlib.Path("assets").rglob("*.gltf"))
+    gltf_text = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in gltf_srcs)
     corpus = {f: f.read_text(encoding="utf-8", errors="replace") for f in srcs}
     joined = "\n".join(corpus.values())
+    asset_joined = joined + "\n" + gltf_text
     problems = []
 
     # Assets nothing points at. Loaders spell paths by filename.
@@ -59,7 +61,7 @@ def main() -> int:
             continue
         for asset in sorted(p.rglob("*")):
             if asset.is_file() and asset.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                if asset.name not in joined:
+                if asset.name not in asset_joined:
                     problems.append("UNREFERENCED ASSET  %s" % asset.as_posix())
 
     # const preloads that are declared and never mentioned again.

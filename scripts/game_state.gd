@@ -19,6 +19,8 @@ signal spell_cast(id: String, data: Dictionary)
 signal collection_changed()
 signal auth_changed()
 signal day_night_changed(is_day: bool)
+signal cutscene_started(id: String)
+signal cutscene_ended(id: String)
 
 var day_time: float = 0.32
 var is_day_time: bool = true
@@ -217,6 +219,9 @@ const ImmediateBatcherScript := preload("res://scripts/performance/immediate_bat
 const AuthManagerScript := preload("res://scripts/auth_manager.gd")
 const AuthGateScript := preload("res://scripts/auth_gate.gd")
 const DiscordRpcScript := preload("res://scripts/discord_rpc.gd")
+const CutsceneDirectorScript := preload("res://scripts/cutscene_director.gd")
+var cutscene_director: Node
+var is_cutscene_playing := false
 const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -564,6 +569,7 @@ func _ready() -> void:
 	_setup_auth()
 	_setup_discord_rpc()
 	_setup_network_gate()
+	_setup_cutscene_director()
 	reset_account_state()
 	load_collection()
 	_sync_discord_rpc()
@@ -696,6 +702,7 @@ func reset_account_state() -> void:
 	owned_backpacks = [0]
 	equipped_backpack = 0
 	wander = null
+	is_cutscene_playing = false
 	reset_run()
 	collection_changed.emit()
 
@@ -715,6 +722,23 @@ func _setup_network_gate() -> void:
 
 func network_gate() -> CanvasLayer:
 	return _network_gate
+
+
+func _setup_cutscene_director() -> void:
+	cutscene_director = CutsceneDirectorScript.new()
+	add_child(cutscene_director)
+
+
+func play_cutscene(id: String, on_complete: Callable = Callable()) -> bool:
+	if cutscene_director != null and cutscene_director.has_method("play_cutscene"):
+		return bool(cutscene_director.call("play_cutscene", id, on_complete))
+	return false
+
+
+func is_cutscene_unlocked(id: String) -> bool:
+	if cutscene_director != null and cutscene_director.has_method("is_cutscene_unlocked"):
+		return bool(cutscene_director.call("is_cutscene_unlocked", id))
+	return false
 
 
 func check_network_now() -> void:

@@ -529,7 +529,7 @@ func _on_game_won() -> void:
 func _input(event: InputEvent) -> void:
 	## Touch camera orbit is handled here (before the GUI) so drags that start
 	## on top of HUD buttons still rotate the camera.
-	if Game.is_paused or Game.has_won:
+	if Game.is_paused or Game.has_won or Game.is_cutscene_playing:
 		return
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
@@ -609,7 +609,7 @@ func combat_action(action: String) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if Game.is_paused:
+	if Game.is_paused or Game.is_cutscene_playing:
 		return
 
 	var controllers := Input.get_connected_joypads()

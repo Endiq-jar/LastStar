@@ -125,6 +125,8 @@ func _ready() -> void:
 	_built = true
 	_ensure_camera.call_deferred()
 	_watch_render()
+	if not bool(Game.guard_story.get("cutscene_awakening_seen", false)) and not Game.is_automated_env() and DisplayServer.get_name() != "headless":
+		Game.play_cutscene.call_deferred("awakening")
 
 
 func _autotune_performance() -> void:

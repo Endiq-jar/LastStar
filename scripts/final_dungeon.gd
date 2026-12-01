@@ -198,6 +198,8 @@ func _spawn_keeper() -> void:
 	chamber.add_child(boss)
 	boss.connect("defeated", _keeper_defeated)
 	Game.toast.emit(str(Game.STORY_CHRONICLE.KEEPER_PHASES[0]))
+	if not bool(Game.guard_story.get("cutscene_last_seal_descent_seen", false)):
+		Game.play_cutscene("last_seal_descent")
 
 
 func _keeper_defeated() -> void:
@@ -210,6 +212,8 @@ func _keeper_defeated() -> void:
 	_spawn_resolution_marker()
 	_spawn_renewal_lights()
 	Game.toast.emit("The Keeper falls. Seven witnesses offer their light. The Keeper's memory awaits your decision.")
+	if not bool(Game.guard_story.get("cutscene_keeper_defeat_seen", false)):
+		Game.play_cutscene("keeper_defeat")
 
 
 func _spawn_resolution_marker() -> void:

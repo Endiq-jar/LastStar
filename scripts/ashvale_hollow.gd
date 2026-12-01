@@ -90,6 +90,8 @@ func try_interact(actor: Node3D) -> bool:
 				if dungeon_id == "ashvale":
 					if not Game.collect_hollow_memory():
 						Game.toast.emit("The memory fragment has already been recovered.")
+					else:
+						Game.play_cutscene("ashvale_memory")
 				else:
 					Game.toast.emit("This dungeon's reward has already been claimed.")
 				return true
@@ -414,6 +416,10 @@ func _spawn_warden() -> void:
 	chamber.add_child(boss)
 	boss.connect("defeated", _on_defeated)
 	Game.toast.emit("A guardian awakened! Watch its attacks.")
+	if (dungeon_id == "vault" or dungeon_id == "memory_vault") and not bool(Game.guard_story.get("cutscene_memory_vault_seen", false)):
+		Game.play_cutscene("memory_vault")
+	elif (dungeon_id == "roost" or dungeon_id == "suncrest_roost") and not bool(Game.guard_story.get("cutscene_suncrest_roost_seen", false)):
+		Game.play_cutscene("suncrest_roost")
 
 
 func _on_defeated() -> void:

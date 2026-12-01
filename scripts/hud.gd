@@ -57,6 +57,8 @@ func _ready() -> void:
 	Game.collection_changed.connect(_refresh_quest_box)
 	Game.toast.connect(_on_toast)
 	Game.game_won.connect(_on_game_won)
+	Game.cutscene_started.connect(_on_cutscene_started)
+	Game.cutscene_ended.connect(_on_cutscene_ended)
 	_refresh_stats()
 	_on_sigils_changed(Game.sigils_collected, Game.TOTAL_SIGILS)
 	_on_quest_changed(Game.quest_text)
@@ -604,6 +606,8 @@ func _resume() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if Game.is_cutscene_playing:
+		return
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit and not event.is_action_pressed("pause"):
 		return
@@ -934,6 +938,23 @@ func _on_game_won() -> void:
 		Game.slimes_defeated, Game.waypoints_activated,
 	]
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _on_cutscene_started(_id: String) -> void:
+	if has_node("Root"):
+		get_node("Root").visible = false
+	var touch := get_node_or_null("TouchControls") as Control
+	if touch != null:
+		touch.visible = false
+
+
+func _on_cutscene_ended(_id: String) -> void:
+	if has_node("Root"):
+		get_node("Root").visible = true
+		_refresh_stats()
+	var touch := get_node_or_null("TouchControls") as Control
+	if touch != null:
+		touch.visible = true
 
 
 func _toggle_quest_box() -> void:
