@@ -177,6 +177,23 @@ func _run() -> void:
 		monitor.call("_refresh_text", 0.016)
 		_log("INFO", "performance monitor metrics available")
 
+	# Day and night cycle assertions (20 mins total: 10 min day + 10 min night)
+	var day_cycle_ok := true
+	var cycle_len: float = float(world.get("DAY_CYCLE_DURATION"))
+	var day_len: float = float(world.get("DAY_DURATION"))
+	var night_len: float = float(world.get("NIGHT_DURATION"))
+	day_cycle_ok = day_cycle_ok and is_equal_approx(cycle_len, 1200.0) and is_equal_approx(day_len, 600.0) and is_equal_approx(night_len, 600.0)
+	var saved_day_time: float = float(world.call("get_day_time"))
+	world.call("set_day_time", 0.50)
+	var is_noon_day: bool = bool(world.call("is_day")) and not bool(world.call("is_night"))
+	var noon_energy: float = (world.get_node("Sun") as DirectionalLight3D).light_energy
+	world.call("set_day_time", 0.00)
+	var is_mid_night: bool = bool(world.call("is_night")) and not bool(world.call("is_day"))
+	var night_energy: float = (world.get_node("Sun") as DirectionalLight3D).light_energy
+	world.call("set_day_time", saved_day_time)
+	day_cycle_ok = day_cycle_ok and is_noon_day and is_mid_night and noon_energy > 1.2 and night_energy < 0.45 and Game.is_day() == world.call("is_day")
+	_log("INFO" if day_cycle_ok else "FAIL", "20-minute day/night cycle (10m day + 10m night)=%s" % str(day_cycle_ok))
+
 	# --- structural checks ------------------------------------------------
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:

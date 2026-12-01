@@ -18,6 +18,29 @@ signal respawned()
 signal spell_cast(id: String, data: Dictionary)
 signal collection_changed()
 signal auth_changed()
+signal day_night_changed(is_day: bool)
+
+var day_time: float = 0.32
+var is_day_time: bool = true
+
+func is_day() -> bool:
+	return is_day_time
+
+func is_night() -> bool:
+	return not is_day_time
+
+func get_day_time() -> float:
+	return day_time
+
+func get_time_of_day_string() -> String:
+	var total_minutes: int = int(fposmod(day_time, 1.0) * 24.0 * 60.0) % 1440
+	var hours: int = total_minutes / 60
+	var minutes: int = total_minutes % 60
+	var am_pm: String = "AM" if hours < 12 else "PM"
+	var display_hour: int = hours % 12
+	if display_hour == 0:
+		display_hour = 12
+	return "%02d:%02d %s" % [display_hour, minutes, am_pm]
 
 const TOTAL_SIGILS := 12
 const MAX_STAMINA := 100.0

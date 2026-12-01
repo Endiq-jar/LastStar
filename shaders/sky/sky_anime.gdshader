@@ -33,6 +33,13 @@ uniform float sun_size : hint_range(0.0005, 0.06) = 0.011;
 uniform vec3 sun_color : source_color = vec3(1.0, 0.97, 0.88);
 uniform float sun_strength : hint_range(0.0, 4.0) = 1.6;
 
+// Stars and Moon
+uniform float stars_strength : hint_range(0.0, 1.0) = 0.0;
+uniform float moon_strength : hint_range(0.0, 2.0) = 0.0;
+uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
+uniform float moon_size : hint_range(0.001, 0.05) = 0.012;
+uniform vec3 moon_color : source_color = vec3(0.80, 0.88, 1.0);
+
 // --- clouds -------------------------------------------------------------
 // Height of the cloud layer above the world, in metres.
 uniform float cloud_height = 1250.0;
@@ -143,6 +150,32 @@ void sky() {
 	float halo = pow(max(sun_dot, 0.0), 260.0) * 0.55 + pow(max(sun_dot, 0.0), 20.0) * 0.09;
 	vec3 sun_tint = sun_color * mix(vec3(1.0), LIGHT0_COLOR, 0.55);
 	col += sun_tint * (disc * sun_strength + halo * sun_strength * 0.45);
+
+	// --- moon -------------------------------------------------------------
+	if (moon_strength > 0.001) {
+		vec3 m_dir = normalize(moon_direction);
+		float m_dot = dot(EYEDIR, m_dir);
+		if (m_dot > 0.0) {
+			float m_angular = max(moon_size, 0.004) * 1.4;
+			float m_disc = smoothstep(cos(m_angular), cos(m_angular * 0.45), m_dot);
+			float m_halo = pow(max(m_dot, 0.0), 220.0) * 0.45 + pow(max(m_dot, 0.0), 24.0) * 0.08;
+			col += moon_color * (m_disc * 1.6 + m_halo * 0.6) * moon_strength;
+		}
+	}
+
+	// --- stars ------------------------------------------------------------
+	if (stars_strength > 0.001 && h > 0.01) {
+		vec2 s_uv = (EYEDIR.xz / max(h + 0.12, 0.02)) * 110.0;
+		vec2 s_cell = floor(s_uv);
+		float s_rnd = sky_hash21(s_cell);
+		if (s_rnd > 0.972) {
+			vec2 s_f = fract(s_uv) - vec2(0.5);
+			float s_dist = length(s_f);
+			float star = 1.0 - smoothstep(0.02, 0.22, s_dist);
+			float twinkle = 0.72 + 0.28 * sin(TIME * (1.8 + s_rnd * 3.5) + s_rnd * 6.28);
+			col += vec3(0.82, 0.90, 1.0) * star * twinkle * stars_strength * smoothstep(0.01, 0.18, h);
+		}
+	}
 
 
 	// --- clouds -----------------------------------------------------------

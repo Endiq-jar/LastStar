@@ -29,12 +29,14 @@ var _rng := RandomNumberGenerator.new()
 var _props: Node3D
 var _enemies: Node3D
 var _collectibles: Node3D
-## One hundredth of a day is about 15 in-game minutes with the default cycle
-## speed - finer than the lighting curve moves perceptibly, coarse enough that
-## the environment is rewritten a few times a second instead of every frame.
-const DAY_UPDATE_STEP := 0.01
+## Day and night cycle timing: 20 minutes total (10 min day + 10 min night).
+const DAY_CYCLE_DURATION := 1200.0
+const DAY_DURATION := 600.0
+const NIGHT_DURATION := 600.0
+## Update lighting ~1 time per real second (0.001 of 1200s is 1.2s), avoiding frame stalls.
+const DAY_UPDATE_STEP := 0.001
 var _day_time: float = 0.32
-var _day_speed: float = 0.0055
+var _day_speed: float = 1.0 / DAY_CYCLE_DURATION
 ## Last _day_time value whose lighting was actually pushed to the engine.
 var _day_applied := -1.0
 var _time := 0.0
@@ -87,6 +89,8 @@ func _ready() -> void:
 	# 3D viewport renders nothing at all (black screen, while the CanvasLayer
 	# HUD still draws), so nothing optional may run before them.
 	_setup_environment()
+	Game.day_time = _day_time
+	Game.is_day_time = is_day()
 	_spawn_player()
 	_spawn_story_contact()
 	_spawn_settlements()
@@ -600,41 +604,93 @@ func end_dungeon_atmosphere(owner: Node) -> void:
 	if is_instance_valid(sun) and is_instance_valid(environment): _update_time_of_day()
 
 
+func is_day() -> bool:
+	return _day_time >= 0.25 and _day_time < 0.75
+
+
+func is_night() -> bool:
+	return not is_day()
+
+
+func get_day_time() -> float:
+	return _day_time
+
+
+func set_day_time(t: float) -> void:
+	_day_time = fposmod(t, 1.0)
+	_day_applied = -1.0
+	_update_time_of_day()
+
+
+func get_time_of_day_seconds() -> float:
+	return _day_time * DAY_CYCLE_DURATION
+
+
+func get_day_duration() -> float:
+	return DAY_DURATION
+
+
+func get_night_duration() -> float:
+	return NIGHT_DURATION
+
+
+func get_time_of_day_string() -> String:
+	return Game.get_time_of_day_string()
+
+
+func get_cycle_progress() -> float:
+	return _day_time
+
+
 func _update_time_of_day() -> void:
 	if _dungeon_atmosphere_owner != 0: return
-	## A graded cycle: dawn -> warm morning -> noon -> golden afternoon -> dusk.
-	##
-	## The old version only lerped the sun colour and ambient energy, so the
-	## world barely changed character across the day. Genshin's look comes from
-	## the whole frame moving together: warm low sun, purple-blue shadows, sky
-	## that shifts hue, and fog that picks up the sun's colour. Every one of
-	## those is driven from a single `warmth` value here.
+	Game.day_time = _day_time
+	var current_day := is_day()
+	if current_day != Game.is_day_time:
+		Game.is_day_time = current_day
+		Game.day_night_changed.emit(current_day)
+
+	## A 20-minute graded day and night cycle:
+	##   10 minutes day (0.25 <= _day_time < 0.75)
+	##   10 minutes night (_day_time >= 0.75 or _day_time < 0.25)
+	##   0.25: sunrise / dawn
+	##   0.50: high noon
+	##   0.75: sunset / dusk
+	##   0.00: midnight
 	var sun_angle: float = (_day_time - 0.25) * TAU
-	# Low and to the side. A sun 48 degrees up and 38 off-axis flattens the whole
-	# valley into evenly-lit green because almost every surface faces it; the
-	# long raking light that gives Genshin its shape only happens near the
-	# horizon. The cycle now spends most of its time in that band.
-	var elevation := sin(sun_angle) * 21.0 + 3.0
+	var sun_raw_sin: float = sin(sun_angle)
+	var elevation := sun_raw_sin * 21.0 + 3.0
 	var azimuth := -58.0 + cos(sun_angle) * 14.0
-	sun.rotation_degrees = Vector3(-clampf(elevation, -10.0, 60.0), azimuth, 0.0)
+
+	var moon_angle := sun_angle + PI
+	var moon_elevation := sin(moon_angle) * 20.0 + 4.0
+	var moon_azimuth := azimuth + 180.0
+
+	# Day/night blend factor: 1.0 at day, 0.0 at night, smooth twilight at dawn/dusk.
+	var day_factor := smoothstep(-0.08, 0.12, sun_raw_sin)
+
+	# Direct the primary celestial light ($Sun) toward Sun by day, Moon by night.
+	if day_factor >= 0.5:
+		sun.rotation_degrees = Vector3(-clampf(elevation, 1.0, 60.0), azimuth, 0.0)
+	else:
+		sun.rotation_degrees = Vector3(-clampf(moon_elevation, 2.0, 45.0), moon_azimuth, 0.0)
 	sun.visible = true
 
 	# 1.0 at the warmest (dawn/dusk), 0.0 at high noon.
 	var low_sun := 1.0 - clampf((elevation - 2.0) / 22.0, 0.0, 1.0)
-	# Capped below 1.0. A fully amber key (1.0, 0.66, 0.36) multiplies blue by a
-	# third, and every green surface in the world is already blue-poor - the
-	# result was that the whole meadow collapsed onto hue 92 with a blue channel
-	# of 9 out of 255. Holding warmth at 0.72 keeps a clearly warm morning key
-	# while leaving enough blue in the light for greens to stay greens.
 	var warmth := pow(clampf(low_sun, 0.0, 1.0), 1.25) * 0.72
 
 	# --- key light ---------------------------------------------------------
-	# Energy peaks slightly *below* noon: a low sun rakes across the hills, and
-	# brightening it keeps the lit faces punchy while the shadows stay long.
-	sun.light_energy = lerpf(1.28, 1.60, warmth)
+	var day_key_energy: float = lerpf(1.28, 1.60, warmth)
 	var noon_col := Color(1.0, 0.96, 0.89)
 	var dawn_col := Color(1.0, 0.72, 0.46)
-	sun.light_color = noon_col.lerp(dawn_col, warmth)
+	var day_key_col: Color = noon_col.lerp(dawn_col, warmth)
+
+	var night_key_energy: float = lerpf(0.24, 0.34, clampf(sin(moon_angle), 0.0, 1.0))
+	var night_key_col := Color(0.68, 0.78, 1.0)
+
+	sun.light_energy = lerpf(night_key_energy, day_key_energy, day_factor)
+	sun.light_color = night_key_col.lerp(day_key_col, day_factor)
 	sun.shadow_enabled = Game.quality_tier != 0
 
 	var env := environment.environment as Environment
@@ -642,75 +698,99 @@ func _update_time_of_day() -> void:
 		return
 
 	# --- ambient -----------------------------------------------------------
-	# Fill light goes cool under a warm sun - that cool-shadow/warm-light contrast
-	# is most of the "anime morning" read. It stays bright, though: dim fill plus
-	# a raking key is how you get the crushed, muddy shadow side that made the
-	# hillsides look like dark green felt. Sky-blue fill keeps shade readable and
-	# makes the greens look like they are lit by an open sky.
 	var amb_warm := Color(0.50, 0.58, 0.76)
 	var amb_noon := Color(0.57, 0.66, 0.82)
+	var day_amb_col: Color = amb_noon.lerp(amb_warm, warmth)
+	var day_amb_energy: float = lerpf(1.45, 1.27, warmth)
+
+	var night_amb_col := Color(0.20, 0.25, 0.40)
+	var night_amb_energy := 0.52
+
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = amb_noon.lerp(amb_warm, warmth)
-	# Higher than it looks like it should be, deliberately. In this renderer the
-	# terminator on the meadow falls off fast, and at 0.84 the shaded half of
-	# every hill sat at rgb(0,38,0) - near black, which is what made the terrain
-	# read as a dark green felt wedge rather than grass in shade. Shade in a
-	# stylised world is a colour, not an absence of one.
-	env.ambient_light_energy = lerpf(1.45, 1.27, warmth)
+	env.ambient_light_color = night_amb_col.lerp(day_amb_col, day_factor)
+	env.ambient_light_energy = lerpf(night_amb_energy, day_amb_energy, day_factor)
 
 	# --- fog ---------------------------------------------------------------
-	# Fog carries the sun's colour, which is what makes distant hills read as
-	# warm-lit rather than grey haze. Pulled in tighter at the warm ends: morning
-	# haze pooling in the valley is a signature of the look.
-	env.fog_light_color = Color(0.78, 0.86, 0.95).lerp(Color(1.0, 0.82, 0.64), warmth)
-	env.fog_depth_begin = lerpf(240.0, 160.0, warmth)
-	env.fog_depth_end = lerpf(3800.0, 3200.0, warmth)
-	env.fog_depth_curve = lerpf(1.25, 1.55, warmth)
-	env.fog_aerial_perspective = lerpf(0.50, 0.62, warmth)
+	var day_fog_col: Color = Color(0.78, 0.86, 0.95).lerp(Color(1.0, 0.82, 0.64), warmth)
+	var day_fog_begin: float = lerpf(240.0, 160.0, warmth)
+	var day_fog_end: float = lerpf(3800.0, 3200.0, warmth)
+	var day_fog_curve: float = lerpf(1.25, 1.55, warmth)
+	var day_fog_aerial: float = lerpf(0.50, 0.62, warmth)
+
+	var night_fog_col := Color(0.08, 0.11, 0.22)
+	var night_fog_begin := 140.0
+	var night_fog_end := 2800.0
+	var night_fog_curve := 1.40
+	var night_fog_aerial := 0.40
+
+	env.fog_light_color = night_fog_col.lerp(day_fog_col, day_factor)
+	env.fog_depth_begin = lerpf(night_fog_begin, day_fog_begin, day_factor)
+	env.fog_depth_end = lerpf(night_fog_end, day_fog_end, day_factor)
+	env.fog_depth_curve = lerpf(night_fog_curve, day_fog_curve, day_factor)
+	env.fog_aerial_perspective = lerpf(night_fog_aerial, day_fog_aerial, day_factor)
 
 	# --- sky ---------------------------------------------------------------
-	# Dawn sky is a soft peach near the horizon with a deeper blue overhead;
-	# midday is the clean strong blue we had.
 	var sky := env.sky
 	if sky != null and sky.sky_material is ProceduralSkyMaterial:
 		var mat := sky.sky_material as ProceduralSkyMaterial
-		# Deeper at the zenith, paler and warmer at the horizon. The previous
-		# pair were nearly the same value, so the whole upper half of the frame
-		# was one flat blue slab and the sky competed with the terrain for
-		# attention.
-		mat.sky_top_color = Color(0.15, 0.32, 0.66).lerp(Color(0.22, 0.30, 0.55), warmth)
-		mat.sky_horizon_color = Color(0.74, 0.88, 1.0).lerp(Color(1.0, 0.80, 0.62), warmth)
-		mat.sky_energy_multiplier = lerpf(1.15, 1.0, warmth)
+		var day_top: Color = Color(0.15, 0.32, 0.66).lerp(Color(0.22, 0.30, 0.55), warmth)
+		var night_top := Color(0.02, 0.04, 0.12)
+		var day_horizon: Color = Color(0.74, 0.88, 1.0).lerp(Color(1.0, 0.80, 0.62), warmth)
+		var night_horizon := Color(0.08, 0.12, 0.24)
+		mat.sky_top_color = night_top.lerp(day_top, day_factor)
+		mat.sky_horizon_color = night_horizon.lerp(day_horizon, day_factor)
+		mat.sky_energy_multiplier = lerpf(0.45, lerpf(1.15, 1.0, warmth), day_factor)
 		mat.ground_horizon_color = mat.sky_horizon_color
-		mat.ground_bottom_color = Color(0.20, 0.26, 0.22).lerp(Color(0.28, 0.24, 0.22), warmth)
+		mat.ground_bottom_color = Color(0.05, 0.06, 0.08).lerp(Color(0.20, 0.26, 0.22), day_factor)
 	elif sky != null and sky.sky_material is ShaderMaterial:
-		# Same intent for the painted sky: deepen the zenith and push the horizon
-		# toward peach as the sun drops, so the whole frame moves together. The sun
-		# disc and halo need no help - the shader reads LIGHT0 directly, so they
-		# follow the light on their own.
 		var sm := sky.sky_material as ShaderMaterial
-		sm.set_shader_parameter("zenith_color",
-			Color(0.10, 0.28, 0.68).lerp(Color(0.13, 0.20, 0.46), warmth))
-		sm.set_shader_parameter("horizon_color",
-			Color(0.86, 0.93, 1.0).lerp(Color(1.0, 0.83, 0.66), warmth))
-		# The warm band is subtle at noon and broad and strong at dawn/dusk.
-		sm.set_shader_parameter("glow_strength", lerpf(0.42, 0.78, warmth))
-		sm.set_shader_parameter("horizon_glow",
-			Color(1.0, 0.94, 0.80).lerp(Color(1.0, 0.70, 0.42), warmth))
+		var day_zenith: Color = Color(0.10, 0.28, 0.68).lerp(Color(0.13, 0.20, 0.46), warmth)
+		var night_zenith := Color(0.015, 0.035, 0.095)
+		var day_horizon: Color = Color(0.86, 0.93, 1.0).lerp(Color(1.0, 0.83, 0.66), warmth)
+		var night_horizon := Color(0.08, 0.12, 0.22)
+		var day_glow_col: Color = Color(1.0, 0.94, 0.80).lerp(Color(1.0, 0.70, 0.42), warmth)
+		var night_glow_col := Color(0.18, 0.24, 0.42)
 
-	_grade_env(env, warmth)
+		sm.set_shader_parameter("zenith_color", night_zenith.lerp(day_zenith, day_factor))
+		sm.set_shader_parameter("horizon_color", night_horizon.lerp(day_horizon, day_factor))
+		sm.set_shader_parameter("horizon_glow", night_glow_col.lerp(day_glow_col, day_factor))
+		sm.set_shader_parameter("glow_strength", lerpf(0.18, lerpf(0.42, 0.78, warmth), day_factor))
+
+		var night_factor: float = 1.0 - day_factor
+		sm.set_shader_parameter("stars_strength", clampf((night_factor - 0.20) / 0.80, 0.0, 1.0))
+		sm.set_shader_parameter("moon_strength", clampf(night_factor * 1.5, 0.0, 1.5))
+		var moon_rad := deg_to_rad(moon_azimuth)
+		var moon_elev_rad := deg_to_rad(moon_elevation)
+		var moon_dir := Vector3(sin(moon_rad) * cos(moon_elev_rad), sin(moon_elev_rad), -cos(moon_rad) * cos(moon_elev_rad))
+		sm.set_shader_parameter("moon_direction", moon_dir)
+
+		var day_cloud_col := Color(1.0, 1.0, 1.0)
+		var night_cloud_col := Color(0.24, 0.28, 0.40)
+		var day_cloud_shadow := Color(0.74, 0.80, 0.90)
+		var night_cloud_shadow := Color(0.07, 0.09, 0.16)
+		sm.set_shader_parameter("cloud_color", night_cloud_col.lerp(day_cloud_col, day_factor))
+		sm.set_shader_parameter("cloud_shadow_color", night_cloud_shadow.lerp(day_cloud_shadow, day_factor))
+		sm.set_shader_parameter("cloud_brightness", lerpf(0.70, 1.45, day_factor))
+
+	_grade_env(env, warmth, day_factor)
 
 
-func _grade_env(env: Environment, warmth: float = 0.5) -> void:
+func _grade_env(env: Environment, warmth: float = 0.5, day_factor: float = 1.0) -> void:
 	## One shared grade for the 3D world, characters, water and sky on every
 	## quality tier and throughout the day. A modest contrast keeps bright
 	## highlights and shaded grass readable while the palette becomes livelier.
 	if env == null:
 		return
 	env.adjustment_enabled = true
-	env.adjustment_saturation = lerpf(1.30, 1.36, warmth)
-	env.adjustment_contrast = lerpf(1.06, 1.10, warmth)
-	env.adjustment_brightness = lerpf(1.08, 1.10, warmth)
+	var day_sat: float = lerpf(1.30, 1.36, warmth)
+	var night_sat := 1.18
+	var day_con: float = lerpf(1.06, 1.10, warmth)
+	var night_con := 1.08
+	var day_bri: float = lerpf(1.08, 1.10, warmth)
+	var night_bri := 1.02
+	env.adjustment_saturation = lerpf(night_sat, day_sat, day_factor)
+	env.adjustment_contrast = lerpf(night_con, day_con, day_factor)
+	env.adjustment_brightness = lerpf(night_bri, day_bri, day_factor)
 
 
 func _build_lake() -> void:

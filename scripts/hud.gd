@@ -19,6 +19,8 @@ var _quest_label: Label
 var _quest_box: PanelContainer
 var _quest_list: Label
 var _compass: Label
+var _time_label: Label
+var _time_icon: Label
 var _stamina: ProgressBar
 var _energy: ProgressBar
 var _sigil_label: Label
@@ -93,7 +95,7 @@ func _build() -> void:
 	quest_panel.offset_left = 22
 	quest_panel.offset_top = 16
 	quest_panel.offset_right = 570
-	quest_panel.offset_bottom = 110
+	quest_panel.offset_bottom = 126
 	quest_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	quest_panel.add_theme_stylebox_override("panel", UI.panel(12.0, 0.62))
 	root.add_child(quest_panel)
@@ -118,6 +120,26 @@ func _build() -> void:
 	_sigil_label.add_theme_constant_override("shadow_offset_x", 2)
 	_sigil_label.add_theme_constant_override("shadow_offset_y", 2)
 	sigil_row.add_child(_sigil_label)
+
+	var time_row := HBoxContainer.new()
+	time_row.add_theme_constant_override("separation", 6)
+	top_left.add_child(time_row)
+	_time_icon = Label.new()
+	_time_icon.text = "☀"
+	_time_icon.add_theme_font_size_override("font_size", 16)
+	_time_icon.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	_time_icon.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+	_time_icon.add_theme_constant_override("shadow_offset_x", 1)
+	_time_icon.add_theme_constant_override("shadow_offset_y", 1)
+	time_row.add_child(_time_icon)
+	_time_label = Label.new()
+	_time_label.text = "07:40 AM · Day"
+	_time_label.add_theme_font_size_override("font_size", 15)
+	_time_label.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 0.88))
+	_time_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+	_time_label.add_theme_constant_override("shadow_offset_x", 1)
+	_time_label.add_theme_constant_override("shadow_offset_y", 1)
+	time_row.add_child(_time_label)
 
 	_quest_label = Label.new()
 	_quest_label.text = ""
@@ -428,6 +450,7 @@ func _build() -> void:
 
 	_adventure_menu = AdventureMenu.new()
 	root.add_child(_adventure_menu)
+	_update_time_display()
 
 
 func _panel_style() -> StyleBoxFlat:
@@ -815,7 +838,20 @@ func _process(_delta: float) -> void:
 				_burst_button.modulate = Color(1, 1, 1, ba)
 
 
+func _update_time_display() -> void:
+	if _time_label == null or _time_icon == null:
+		return
+	var is_d := Game.is_day()
+	var time_str := Game.get_time_of_day_string()
+	var full_text := "%s · %s" % [time_str, "Day" if is_d else "Night"]
+	if _time_label.text != full_text:
+		_time_label.text = full_text
+		_time_icon.text = "☀" if is_d else "☽"
+		_time_icon.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45) if is_d else Color(0.68, 0.82, 1.0))
+
+
 func _update_compass() -> void:
+	_update_time_display()
 	var player := get_tree().get_first_node_in_group("player")
 	if player == null or _compass == null:
 		return
