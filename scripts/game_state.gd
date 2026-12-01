@@ -741,6 +741,10 @@ func is_cutscene_unlocked(id: String) -> bool:
 	return false
 
 
+func should_play_cutscene_automatically() -> bool:
+	return not is_automated_env() and DisplayServer.get_name() != "headless"
+
+
 func check_network_now() -> void:
 	if _network_gate != null:
 		_network_gate.call("check_network_now", false)

@@ -580,7 +580,7 @@ func _is_world_attack_input(event: InputEvent) -> bool:
 
 
 func combat_action(action: String) -> void:
-	if Game.is_paused or Game.has_won:
+	if Game.is_paused or Game.has_won or Game.is_cutscene_playing:
 		return
 	match action:
 		"attack":
@@ -609,7 +609,7 @@ func combat_action(action: String) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if Game.is_paused or Game.is_cutscene_playing:
+	if Game.is_paused:
 		return
 
 	var controllers := Input.get_connected_joypads()
@@ -646,6 +646,8 @@ func _physics_process(delta: float) -> void:
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	if Game.touch_active and Game.touch_move.length() > 0.05:
 		input_dir = Game.touch_move
+	if Game.is_cutscene_playing:
+		input_dir = Vector2.ZERO
 
 	var on_floor := is_on_floor()
 	if on_floor:
