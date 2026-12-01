@@ -24,7 +24,6 @@ var _provider_buttons: Dictionary = {}
 var _device_box: VBoxContainer
 var _device_hint: Label
 var _device_code_label: Label
-var _device_verify_url := ""
 var _mobile_box: VBoxContainer
 var _mobile_code_input: LineEdit
 var _sign_in_tab: Button
