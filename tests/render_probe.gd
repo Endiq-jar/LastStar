@@ -1381,7 +1381,7 @@ func _run() -> void:
 
 	# Cinematic cutscenes across Acts I-V: all 7 milestones authored, unlock gates,
 	# menu replayability, in-engine letterbox/camera sequence and skip.
-	var cutscenes_ok := Game.cutscene_director != null and Game.cutscene_director.call("all_cutscenes").size() == 7
+	var cutscenes_ok: bool = Game.cutscene_director != null and (Game.cutscene_director.call("all_cutscenes") as Array).size() == 7
 	cutscenes_ok = cutscenes_ok and Game.is_cutscene_unlocked("awakening") and not Game.is_cutscene_unlocked("keeper_defeat")
 	Game.guard_story["keeper_defeated"] = true
 	cutscenes_ok = cutscenes_ok and Game.is_cutscene_unlocked("keeper_defeat")
@@ -1397,7 +1397,7 @@ func _run() -> void:
 			if story_child is Button and "Awakening in Ashvale" in story_child.text:
 				awakening_button_found = true
 		cutscenes_ok = cutscenes_ok and cutscenes_header_found and awakening_button_found
-	var cutscene_play_ok := Game.play_cutscene("awakening")
+	var cutscene_play_ok: bool = Game.play_cutscene("awakening")
 	cutscenes_ok = cutscenes_ok and cutscene_play_ok and Game.is_cutscene_playing and bool(Game.cutscene_director.call("is_cutscene_active"))
 	Game.cutscene_director.call("skip_cutscene")
 	cutscenes_ok = cutscenes_ok and not Game.is_cutscene_playing and not bool(Game.cutscene_director.call("is_cutscene_active"))
