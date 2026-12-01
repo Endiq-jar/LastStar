@@ -1410,10 +1410,11 @@ enum IpcPoll {
     Disconnected,
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(unix)]
 mod ipc_platform {
     use super::*;
     use std::io::{Read, Write};
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::net::UnixStream;
 
     pub const SUPPORTED: bool = true;
@@ -1423,6 +1424,18 @@ mod ipc_platform {
     }
 
     pub fn connect() -> Option<Pipe> {
+        // Try Linux / Android abstract namespace sockets first (\0discord-ipc-0..9)
+        for idx in 0..10 {
+            let mut name = Vec::from(b"\0discord-ipc-");
+            name.extend_from_slice(idx.to_string().as_bytes());
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&name));
+            if let Ok(stream) = UnixStream::connect(path) {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                return Some(Pipe { stream });
+            }
+        }
+
         let mut bases = Vec::new();
         for var in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
             if let Ok(v) = std::env::var(var) {
@@ -1558,7 +1571,7 @@ mod ipc_platform {
     }
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+#[cfg(not(any(windows, unix)))]
 mod ipc_platform {
     use super::*;
 

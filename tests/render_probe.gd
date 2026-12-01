@@ -5741,6 +5741,8 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 		var get_params: Dictionary = get_cb.get("params", {})
 		var cfg_provs: PackedStringArray = auth_mgr_script.call("configured_providers")
 		var parsed_port := int(auth_mgr_script.call("parse_loopback_port", "http://127.0.0.1:49200/callback"))
+		var dc_client_id := str(auth_mgr_script.call("provider_client_id", "discord"))
+		var dc_mobile_uri := str(auth_mgr_script.call("get_discord_mobile_redirect_uri", "1577141268096491691"))
 		auth_ok = auth_ok and str(get_params.get("code", "")) == "g_1" and str(get_params.get("state", "")) == "s_1" \
 			and str(discord_prof.get("sub", "")) == "998877" \
 			and str(gh_prof.get("sub", "")) == "987654321" \
@@ -5748,6 +5750,8 @@ func _verify_expansion_systems(world: Node, hud: Node) -> void:
 			and str(gh_prof.get("email", "")) == "" \
 			and gh_email == "main@example.com" \
 			and parsed_port == 49200 \
+			and dc_client_id == "1577141268096491691" \
+			and dc_mobile_uri == "discord-1577141268096491691:/authorize/callback" \
 			and str(auth_mgr_script.call("display_label_for", "github")) == "GitHub" \
 			and cfg_provs.size() >= 0
 		var test_auth: Node = auth_mgr_script.new()

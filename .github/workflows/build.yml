@@ -732,9 +732,11 @@ jobs:
               cid = (os.environ.get(prefix + "_CLIENT_ID") or "").strip()
               csec = (os.environ.get(prefix + "_CLIENT_SECRET") or "").strip()
               ruri = (os.environ.get(prefix + "_REDIRECT_URI") or "").strip()
+              if p == "discord" and not cid:
+                  cid = "1577141268096491691"
               if cid:
                   providers[p] = {"client_id": cid, "client_secret": csec, "redirect_uri": ruri}
-          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "").strip()
+          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "1577141268096491691").strip()
           rpc_relay = (os.environ.get("DISCORD_RPC_RELAY_URL") or "").strip()
           if providers or rpc_app or rpc_relay:
               with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:
@@ -1003,9 +1005,11 @@ jobs:
               cid = (os.environ.get(prefix + "_CLIENT_ID") or "").strip()
               csec = (os.environ.get(prefix + "_CLIENT_SECRET") or "").strip()
               ruri = (os.environ.get(prefix + "_REDIRECT_URI") or "").strip()
+              if p == "discord" and not cid:
+                  cid = "1577141268096491691"
               if cid:
                   providers[p] = {"client_id": cid, "client_secret": csec, "redirect_uri": ruri}
-          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "").strip()
+          rpc_app = (os.environ.get("DISCORD_RPC_APP_ID") or os.environ.get("DISCORD_CLIENT_ID") or "1577141268096491691").strip()
           rpc_relay = (os.environ.get("DISCORD_RPC_RELAY_URL") or "").strip()
           if providers or rpc_app or rpc_relay:
               with open("scripts/auth_secret.gd", "w", encoding="utf-8") as fh:

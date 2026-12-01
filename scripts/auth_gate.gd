@@ -24,6 +24,9 @@ var _provider_buttons: Dictionary = {}
 var _device_box: VBoxContainer
 var _device_hint: Label
 var _device_code_label: Label
+var _device_verify_url := ""
+var _mobile_box: VBoxContainer
+var _mobile_code_input: LineEdit
 var _sign_in_tab: Button
 var _sign_up_tab: Button
 var _name_input: LineEdit
@@ -59,6 +62,7 @@ func setup(auth_manager: Node) -> void:
 		_auth.connect("auth_failed", _on_auth_failed)
 		_auth.connect("auth_status", _on_auth_status)
 		_auth.connect("device_code_ready", _on_device_code_ready)
+		_auth.connect("mobile_oauth_ready", _on_mobile_oauth_ready)
 
 
 func open_gate(allow_cancel: bool = false) -> void:
@@ -67,7 +71,10 @@ func open_gate(allow_cancel: bool = false) -> void:
 	_allow_cancel = allow_cancel
 	_cancel_btn.visible = allow_cancel
 	_device_box.visible = false
+	_mobile_box.visible = false
 	_device_verify_url = ""
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
 	_sync_panel_height()
 	var guest_active := _auth != null and bool(_auth.call("is_guest"))
 	_upgrade_check.visible = guest_active
@@ -84,6 +91,9 @@ func close_gate() -> void:
 	if _auth != null:
 		_auth.call("cancel_oauth_flow")
 	_device_box.visible = false
+	_mobile_box.visible = false
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
 	visible = false
 
 
@@ -233,6 +243,43 @@ func _build_ui() -> void:
 	cancel_dev.pressed.connect(_cancel_oauth)
 	dev_row.add_child(cancel_dev)
 
+	_mobile_box = VBoxContainer.new()
+	_mobile_box.visible = false
+	_mobile_box.add_theme_constant_override("separation", 6)
+	vbox.add_child(_mobile_box)
+
+	var m_hint := Label.new()
+	m_hint.text = "Authorizing on mobile. If redirected with a code or link, paste it below:"
+	m_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	m_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m_hint.add_theme_font_size_override("font_size", 12)
+	m_hint.add_theme_color_override("font_color", UI.TEXT)
+	_mobile_box.add_child(m_hint)
+
+	_mobile_code_input = LineEdit.new()
+	_mobile_code_input.placeholder_text = "Paste code or callback URL here"
+	_mobile_code_input.custom_minimum_size = Vector2(0, 36)
+	_style_line_edit(_mobile_code_input)
+	_mobile_code_input.text_submitted.connect(_on_mobile_submit)
+	_mobile_box.add_child(_mobile_code_input)
+
+	var m_row := HBoxContainer.new()
+	m_row.add_theme_constant_override("separation", 8)
+	_mobile_box.add_child(m_row)
+	var sub_btn := Button.new()
+	sub_btn.text = "Complete Sign-In"
+	sub_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sub_btn.custom_minimum_size = Vector2(0, 36)
+	UI.button(sub_btn, true)
+	sub_btn.pressed.connect(_on_mobile_submit.bind(""))
+	m_row.add_child(sub_btn)
+	var cancel_m := Button.new()
+	cancel_m.text = "Cancel"
+	cancel_m.custom_minimum_size = Vector2(92, 36)
+	UI.button(cancel_m)
+	cancel_m.pressed.connect(_cancel_oauth)
+	m_row.add_child(cancel_m)
+
 	var divider := Label.new()
 	divider.text = "— or continue with email —"
 	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -373,10 +420,33 @@ func _open_device_url() -> void:
 		OS.shell_open(_device_verify_url)
 
 
+func _on_mobile_oauth_ready(provider: String, _auth_url: String, _redirect_uri: String) -> void:
+	var label := str(_auth.call("display_label_for", provider)) if _auth != null else provider.capitalize()
+	_mobile_box.visible = true
+	_device_box.visible = false
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
+	_show_message("Authorizing with %s on mobile..." % label, false)
+
+
+func _on_mobile_submit(_text: String = "") -> void:
+	if _auth == null or _mobile_code_input == null:
+		return
+	var code := _mobile_code_input.text.strip_edges()
+	if code == "":
+		_show_message("Please paste the callback URL or authorization code.", true)
+		return
+	_show_message("Verifying authorization code...", false)
+	_auth.call("submit_oauth_code", code)
+
+
 func _cancel_oauth() -> void:
 	if _auth != null:
 		_auth.call("cancel_oauth_flow")
 	_device_box.visible = false
+	_mobile_box.visible = false
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
 	_show_message("", false)
 
 
@@ -403,6 +473,9 @@ func _on_guest_pressed() -> void:
 
 func _on_auth_succeeded(_session: Dictionary) -> void:
 	_device_box.visible = false
+	_mobile_box.visible = false
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
 	_show_message("", false)
 	visible = false
 	auth_completed.emit()
@@ -410,6 +483,9 @@ func _on_auth_succeeded(_session: Dictionary) -> void:
 
 func _on_auth_failed(message: String) -> void:
 	_device_box.visible = false
+	_mobile_box.visible = false
+	if _mobile_code_input != null:
+		_mobile_code_input.text = ""
 	_show_message(message, true)
 
 

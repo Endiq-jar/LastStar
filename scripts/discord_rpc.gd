@@ -12,6 +12,7 @@ const NativeBridge := preload("res://scripts/performance/native_bridge.gd")
 const AUTH_SECRET_PATH := "res://scripts/auth_secret.gd"
 const DISCORD_CFG_PATH := "user://discord_rpc.cfg"
 const OAUTH_CFG_PATH := "user://oauth_providers.cfg"
+const DEFAULT_DISCORD_APP_ID := "1577141268096491691"
 const REFRESH_INTERVAL_SEC := 5.0
 
 var _app_id := ""
@@ -120,7 +121,7 @@ static func resolve_app_id() -> String:
 					var cid := str((pdata as Dictionary).get("client_id", "")).strip_edges()
 					if cid != "":
 						return cid
-	return ""
+	return DEFAULT_DISCORD_APP_ID
 
 
 static func resolve_relay_url() -> String:

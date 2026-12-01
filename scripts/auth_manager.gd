@@ -21,6 +21,7 @@ signal auth_status(message: String)
 signal signed_out()
 signal device_code_ready(provider: String, user_code: String, verification_url: String)
 signal google_device_code_ready(user_code: String, verification_url: String)
+signal mobile_oauth_ready(provider: String, auth_url: String, redirect_uri: String)
 
 const AUTH_SECRET_PATH := "res://scripts/auth_secret.gd"
 const ACCOUNTS_INDEX_PATH := "user://accounts_index.cfg"
@@ -32,6 +33,7 @@ const LEGACY_COLLECTION_PATH := "user://collection.cfg"
 const LEGACY_MIGRATED_MARKER := "user://saves/.legacy_migrated"
 const PASSWORD_HASH_ROUNDS := 4000
 const DISCORD_DEFAULT_PORT := 49200
+const DEFAULT_DISCORD_APP_ID := "1577141268096491691"
 const GITHUB_USER_AGENT := "LastStar-Game"
 
 const PROVIDERS: PackedStringArray = ["google", "discord", "github"]
@@ -139,6 +141,70 @@ func _process(delta: float) -> void:
 		if _device_poll_timer <= 0.0:
 			_device_poll_timer = _device_interval
 			_poll_device_token()
+	elif _tcp_server == null and _http_stage == "loopback_wait":
+		if _oauth_deadline_ms > 0 and now_ms > _oauth_deadline_ms:
+			cancel_oauth_flow()
+			auth_failed.emit("%s sign-in timed out. Please try again." % label)
+			return
+		_poll_android_deep_link()
+
+
+var _last_handled_intent := ""
+
+
+func _poll_android_deep_link() -> void:
+	if not OS.has_feature("android"):
+		return
+	if not Engine.has_singleton("AndroidRuntime"):
+		return
+	var runtime: Variant = Engine.get_singleton("AndroidRuntime")
+	if runtime == null or not runtime.has_method("getActivity"):
+		return
+	var activity: Variant = runtime.call("getActivity")
+	if activity == null or not activity.has_method("getIntent"):
+		return
+	var intent: Variant = activity.call("getIntent")
+	if intent != null and intent.has_method("getDataString"):
+		var data_str := str(intent.call("getDataString")).strip_edges()
+		if data_str != "" and data_str != _last_handled_intent:
+			_last_handled_intent = data_str
+			handle_deep_link(data_str)
+
+
+func handle_deep_link(url: String) -> bool:
+	var trimmed := url.strip_edges()
+	if trimmed == "":
+		return false
+	var qpos := trimmed.find("?")
+	if qpos < 0:
+		return false
+	var query := trimmed.substr(qpos + 1)
+	var pairs := query.split("&")
+	var code := ""
+	for p in pairs:
+		var kv := p.split("=")
+		if kv.size() == 2:
+			var k := kv[0].uri_decode()
+			var v := kv[1].uri_decode()
+			if k == "code":
+				code = v
+	if code != "":
+		var prov := _active_provider if _active_provider != "" else "discord"
+		_exchange_oauth_code(prov, code)
+		return true
+	return false
+
+
+func submit_oauth_code(code_or_url: String) -> bool:
+	var trimmed := code_or_url.strip_edges()
+	if trimmed == "":
+		return false
+	if trimmed.contains("?") or trimmed.contains("&") or trimmed.begins_with("http") or trimmed.begins_with("discord-"):
+		if handle_deep_link(trimmed):
+			return true
+	var prov := _active_provider if _active_provider != "" else "discord"
+	_exchange_oauth_code(prov, trimmed)
+	return true
 
 
 func is_signed_in() -> bool:
@@ -233,7 +299,19 @@ static func _provider_cfg_value(provider: String, field: String) -> String:
 				var gsec := str(res.call(field)).strip_edges()
 				if gsec != "":
 					return gsec
+	if provider == "discord":
+		if field == "client_id":
+			return DEFAULT_DISCORD_APP_ID
+		if field == "redirect_uri" and (OS.has_feature("android") or OS.has_feature("ios")):
+			return "discord-%s:/authorize/callback" % DEFAULT_DISCORD_APP_ID
 	return ""
+
+
+static func get_discord_mobile_redirect_uri(app_id: String = "") -> String:
+	var aid := app_id if app_id != "" else provider_client_id("discord")
+	if aid == "":
+		aid = DEFAULT_DISCORD_APP_ID
+	return "discord-%s:/authorize/callback" % aid
 
 
 static func provider_client_id(provider: String) -> String:
@@ -520,7 +598,10 @@ func _start_loopback_flow(provider: String, client_id: String) -> bool:
 	var label := str(meta.get("label", provider.capitalize()))
 	var custom_redirect := provider_redirect_uri(provider)
 	if custom_redirect == "" and provider == "discord":
-		custom_redirect = "http://127.0.0.1:%d/callback" % DISCORD_DEFAULT_PORT
+		if OS.has_feature("android") or OS.has_feature("ios"):
+			custom_redirect = get_discord_mobile_redirect_uri(client_id)
+		else:
+			custom_redirect = "http://127.0.0.1:%d/callback" % DISCORD_DEFAULT_PORT
 	var loopback_port := parse_loopback_port(custom_redirect) if custom_redirect != "" else 0
 	if custom_redirect == "" or loopback_port > 0:
 		_tcp_server = TCPServer.new()
@@ -572,7 +653,11 @@ func _start_loopback_flow(provider: String, client_id: String) -> bool:
 		cancel_oauth_flow()
 		auth_failed.emit("Could not open your browser for %s Sign-In." % label)
 		return false
-	auth_status.emit("Finish signing in with %s in your browser..." % label)
+	if loopback_port == 0:
+		mobile_oauth_ready.emit(provider, url, _oauth_redirect_uri)
+		auth_status.emit("Authorizing with %s on mobile..." % label)
+	else:
+		auth_status.emit("Finish signing in with %s in your browser..." % label)
 	return true
 
 
