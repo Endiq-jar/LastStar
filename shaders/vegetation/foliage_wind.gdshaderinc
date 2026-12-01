@@ -28,35 +28,7 @@ uniform float player_push_strength : hint_range(0.0, 1.5) = 0.55;
 // scripts/performance/vegetation_wind.gd.
 uniform vec3 player_world_pos = vec3(0.0, -9999.0, 0.0);
 
-// Returns the world-space offset to add to a vertex.
+// Returns the world-space offset to add to a vertex. All animations disabled.
 vec3 wind_offset(vec3 world_pos, float local_height, float height_norm, float t) {
-	float h = clamp(height_norm, 0.0, 1.0);
-	// Height weighting: roots barely move, tips move fully. Squaring makes the
-	// bend read as an arc rather than a shear.
-	float bend = h * h;
-
-	// Flutter: per-plant phase from world XZ.
-	float phase = dot(world_pos.xz, vec2(0.37, 0.29));
-	float flutter = sin(t * wind_speed + phase) * wind_strength;
-
-	// Gust: a much longer wavelength travelling along the wind direction, so
-	// whole sections of the meadow lean together.
-	float gust_phase = dot(world_pos.xz, wind_direction) * 0.021 - t * wind_speed * 0.31;
-	float gust = sin(gust_phase) * gust_strength;
-
-	vec3 dir = vec3(wind_direction.x, 0.0, wind_direction.y);
-	// Slight vertical dip as it bends, so blades shorten rather than stretch.
-	vec3 offset = dir * ((flutter + gust) * bend * local_height);
-	offset.y = -abs(flutter + gust) * bend * local_height * 0.18;
-
-	// Character push: bend away from the player, falling off with distance.
-	vec3 to_player = world_pos - player_world_pos;
-	to_player.y = 0.0;
-	float pd = length(to_player);
-	if (pd < player_push_radius && pd > 0.0001) {
-		float push = 1.0 - (pd / player_push_radius);
-		push *= push;
-		offset += (to_player / pd) * push * player_push_strength * bend * local_height;
-	}
-	return offset;
+	return vec3(0.0);
 }

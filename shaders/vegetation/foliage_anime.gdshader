@@ -49,20 +49,6 @@ uniform float backface_lift : hint_range(0.0, 1.0) = 0.30;
 varying float v_tint;
 
 void vertex() {
-	// World-space origin of this instance: MODEL_MATRIX maps local to world and
-	// already carries the instance transform for a MultiMesh.
-	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-
-	// 0 at the root, 1 at the tip. The quad is centred, so local y runs -0.5..0.5
-	// for the unit card the spawner uses.
-	float h_norm = clamp(VERTEX.y + 0.5, 0.0, 1.0);
-	float local_h = max(VERTEX.y + 0.5, 0.0);
-
-	world_pos.xyz += wind_offset(world_pos, local_h, h_norm, TIME) * (1.0 - solid);
-
-	// Back to local space for the built-in pipeline.
-	VERTEX = (inverse(MODEL_MATRIX) * vec4(world_pos, 1.0)).xyz;
-
 	// Stable per-instance value packed by the spawner into INSTANCE_CUSTOM.r.
 	v_tint = 1.0 + (INSTANCE_CUSTOM.r - 0.5) * 2.0 * tint_variation;
 }

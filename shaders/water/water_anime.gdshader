@@ -56,20 +56,17 @@ float compute_basin_depth(vec2 p) {
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float w1 = sin(v_world.x * wave_scale * 2.2 + TIME * wave_speed * 1.6);
-	float w2 = cos(v_world.z * wave_scale * 1.8 + TIME * wave_speed * 1.1);
-	v_wave = (w1 + w2) * 0.5;
-	VERTEX.y += v_wave * wave_height;
+	v_wave = 0.0;
 }
 
 void fragment() {
 	vec2 p = v_world.xz;
 	float depth = compute_basin_depth(p);
 
-	// Dual-wave surface normal perturbation for crisp anime specular streaks.
-	float t1 = TIME * wave_speed;
-	float a1 = p.x * 0.58 + p.y * 0.28 + t1 * 1.6;
-	float a2 = p.x * -0.34 + p.y * 0.72 - t1 * 1.2;
+	// Static stylized surface normal (no time wave animation).
+	float t1 = 0.0;
+	float a1 = p.x * 0.58 + p.y * 0.28;
+	float a2 = p.x * -0.34 + p.y * 0.72;
 	vec3 wave_n = normalize(vec3(
 		-(cos(a1) * 0.055 - cos(a2) * 0.035),
 		1.0,
@@ -85,39 +82,39 @@ void fragment() {
 	base_col = mix(base_col, deep_color.rgb, smoothstep(0.38, 0.92, depth));
 
 	// Stylized dual-sine caustic web visible in shallow and mid depths.
-	vec2 c_uv1 = p * 0.24 + vec2(t1 * 0.35, -t1 * 0.22);
-	vec2 c_uv2 = vec2(p.x * 0.20 - p.y * 0.14, p.x * 0.14 + p.y * 0.20) + vec2(-t1 * 0.26, t1 * 0.31);
+	vec2 c_uv1 = p * 0.24;
+	vec2 c_uv2 = vec2(p.x * 0.20 - p.y * 0.14, p.x * 0.14 + p.y * 0.20);
 	float c1 = sin(c_uv1.x * 1.8 + sin(c_uv1.y * 2.1)) + cos(c_uv1.y * 1.9);
 	float c2 = sin(c_uv2.x * 2.3 + cos(c_uv2.y * 1.7)) + cos(c_uv2.y * 2.1);
 	float caustic = smoothstep(1.38, 1.88, abs(c1 * 0.5) + abs(c2 * 0.5));
 	float caustic_vis = (1.0 - smoothstep(0.45, 0.98, depth)) * caustic;
 	base_col += vec3(0.18, 0.38, 0.42) * caustic_vis * 0.65;
 
-	// Flowing wind-wave highlight bands across open water.
-	float bands = sin((p.x * 0.8 + p.y * 0.35) * wave_scale * 5.2 + t1 * 2.0) * 0.55
-		+ sin((p.x * -0.45 + p.y * 0.95) * wave_scale * 8.4 - t1 * 1.5) * 0.45;
+	// Calm highlight bands across open water.
+	float bands = sin(p.x * wave_scale * 5.2) * 0.55
+		+ sin((p.x * -0.45 + p.y * 0.95) * wave_scale * 8.4) * 0.45;
 	float band_hi = smoothstep(0.45, 0.88, bands * 0.5 + 0.5);
 	base_col = mix(base_col, base_col + vec3(0.06, 0.15, 0.22), band_hi * 0.55);
 
 	// Fresnel anime sky reflection on grazing angles.
 	vec3 col = mix(base_col, sky_reflect_color.rgb, fres * 0.54);
 
-	// Shoreline anime foam rings + surface wave crests.
+	// Shoreline anime foam rings + surface wave crests (static calm surface).
 	float shore_band = smoothstep(0.004, 0.04, depth) * (1.0 - smoothstep(0.06, 0.26, depth));
-	float ring_wave = sin(depth * 38.0 - TIME * 2.3 + sin(p.x * 0.3 + p.y * 0.25) * 1.4);
+	float ring_wave = sin(depth * 38.0 + sin(p.x * 0.3 + p.y * 0.25) * 1.4);
 	float shore_foam = shore_band * smoothstep(0.25, 0.75, ring_wave * 0.5 + 0.5);
 	float outer_edge = smoothstep(0.002, 0.018, depth) * (1.0 - smoothstep(0.025, 0.08, depth));
-	float crest_foam = smoothstep(0.89, 0.99, sin(p.x * foam_scale * 0.65 + t1 * 0.6) * cos(p.y * foam_scale * 0.6 - t1 * 0.45) * 0.5 + 0.5) * band_hi;
+	float crest_foam = smoothstep(0.89, 0.99, sin(p.x * foam_scale * 0.65) * cos(p.y * foam_scale * 0.6) * 0.5 + 0.5) * band_hi;
 	float total_foam = clamp(shore_foam * 0.78 + outer_edge * 0.85 + crest_foam * 0.28, 0.0, 1.0);
 	col = mix(col, foam_color.rgb, total_foam);
 
 	// Soft circular star-glints (no square cell artefacts).
-	vec2 gp = p * 0.58 + vec2(t1 * 0.12, -t1 * 0.07);
+	vec2 gp = p * 0.58;
 	vec2 cell_id = floor(gp);
 	vec2 cell_uv = fract(gp) - 0.5;
-	float tw = hash21(cell_id + floor(TIME * 1.4) * 0.13);
+	float tw = hash21(cell_id);
 	float dot_mask = 1.0 - smoothstep(0.04, 0.22, length(cell_uv));
-	float pulse = 0.5 + 0.5 * sin(TIME * 7.5 + tw * 28.0);
+	float pulse = 0.85;
 	float sparkle = step(0.965, tw) * dot_mask * pulse * smoothstep(0.08, 0.45, depth);
 	col += vec3(0.98, 0.99, 0.90) * sparkle * glint_strength;
 

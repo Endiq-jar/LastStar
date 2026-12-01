@@ -147,15 +147,11 @@ void vertex() {
 	// scene's instances.
 	float height_keep = height * view_keep;
 
-	// Two overlapping waves: a slow gust field plus a faster ripple, both
-	// driven by world position so neighbouring chunks move as one meadow.
-	float wave = sin(origin.x * 0.19 + origin.z * 0.15 - TIME * wind_speed * 1.7);
-	float gust = sin(origin.x * 0.043 - TIME * 0.55 + origin.z * 0.031);
-	float sway = (wave * 0.62 + gust * 0.38) * wind_strength * height_keep * 1.7;
+	// Grass animation removed: stable blade geometry without wind sway.
+	float sway = 0.0;
 	vec2 dir = normalize(wind_dir);
 	VERTEX.x += dir.x * sway;
 	VERTEX.z += dir.y * sway;
-	// Bending shortens the blade slightly, which reads as real motion.
 	VERTEX.y -= abs(sway) * 0.22;
 
 	// Per-instance colour variation, hashed from the instance origin so it is

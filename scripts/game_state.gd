@@ -193,7 +193,7 @@ var wish_count := 0
 var sigils_seen: Dictionary = {}
 var story_complete := false
 # First playable story slice, independent from the older sigil victory.
-var guard_story: Dictionary = {}
+var guard_story: Dictionary = {"seal_accepted": true, "hollow_accepted": true, "memory_accepted": true}
 var settlement_quests: Dictionary = {}
 var ashvale_hollow_cleared := false
 var dungeon_clears: Dictionary = {}
@@ -1166,6 +1166,12 @@ func load_collection() -> void:
 	story_complete = bool(cfg.get_value("story", "complete", false))
 	var story_data = cfg.get_value("story", "guard_story", {})
 	guard_story = story_data if story_data is Dictionary else {}
+	if not guard_story.has("seal_accepted"):
+		guard_story["seal_accepted"] = true
+	if not guard_story.has("hollow_accepted"):
+		guard_story["hollow_accepted"] = true
+	if not guard_story.has("memory_accepted"):
+		guard_story["memory_accepted"] = true
 	var settlement_data = cfg.get_value("story", "settlement_quests", {})
 	settlement_quests = settlement_data if settlement_data is Dictionary else {}
 	ashvale_hollow_cleared = bool(cfg.get_value("story", "ashvale_hollow_cleared", false))

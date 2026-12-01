@@ -50,11 +50,7 @@ void vertex() {
 	// MODEL_MATRIX already carries the MultiMesh instance transform, so this is
 	// the vertex's world position.
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	// The models are authored with their origin on the ground, so local Y is the
-	// height above the root - no half-height offset like the centred cards.
 	float h_norm = clamp(VERTEX.y / max(sway_height, 0.0001), 0.0, 1.0);
-	world_pos += wind_offset(world_pos, h_norm, h_norm, TIME);
-	VERTEX = (inverse(MODEL_MATRIX) * vec4(world_pos, 1.0)).xyz;
 
 	// Stable per-instance brightness, so a whole batch of one mesh is not one
 	// flat colour.

@@ -1011,18 +1011,35 @@ func _refresh_quest_box() -> void:
 		return
 	var lines: Array[String] = []
 	var story: Dictionary = Game.guard_story
-	if bool(story.get("seal_accepted", false)):
-		var status := "Completed" if bool(story.get("seal_done", false)) else "Recover a star sigil (%d/1), then return to Ilyra" % mini(Game.sigils_collected, 1)
-		lines.append("Ilyra · A Light Remembered\n%s" % status)
-	if bool(story.get("hollow_accepted", false)):
-		var status := "Completed" if bool(story.get("hollow_done", false)) else "Defeat slimes (%d/3), then return to Ilyra" % mini(Game.slimes_defeated, 3)
-		lines.append("Ilyra · Hollow Signs\n%s" % status)
-	if bool(story.get("memory_accepted", false)):
-		var memory_status := "Completed" if bool(story.get("memory_done", false)) else ("Return the fragment to Ilyra" if bool(story.get("memory_found", false)) else "Defeat the Warden and search its chest")
-		lines.append("Ilyra · A Memory in the Hollow\n%s" % memory_status)
-	if bool(story.get("memory_accepted", false)):
-		var next_story: Dictionary = Game.journey_next_quest()
-		if not next_story.is_empty(): lines.append("Main journey\n" + str(next_story["brief"]))
+
+	# 1. Main Prologue Quests (Always present & active)
+	var seal_done := bool(story.get("seal_done", false))
+	var seal_status := "Completed (Stone Bulwark unlocked)" if seal_done else ("Recover a star sigil (%d/1), then speak to Ilyra" % mini(Game.sigils_collected, 1))
+	lines.append("Main Quest · A Light Remembered\n%s" % seal_status)
+
+	var hollow_done := bool(story.get("hollow_done", false))
+	var hollow_status := "Completed (Arc Lance unlocked)" if hollow_done else ("Defeat wandering slimes (%d/3), then speak to Ilyra" % mini(Game.slimes_defeated, 3))
+	lines.append("Main Quest · Hollow Signs\n%s" % hollow_status)
+
+	var memory_done := bool(story.get("memory_done", false))
+	var memory_status := "Completed (Hollow Memory restored)" if memory_done else (
+		"Return the fragment to Ilyra at Ashvale" if bool(story.get("memory_found", false)) else (
+			"Search the Warden's chest in Ashvale Hollow" if Game.ashvale_hollow_cleared else "Enter Ashvale Hollow and defeat the Warden"
+		)
+	)
+	lines.append("Main Quest · A Memory in the Hollow\n%s" % memory_status)
+
+	# 2. Main Journey (Acts I - V)
+	var next_story: Dictionary = Game.journey_next_quest()
+	if not next_story.is_empty():
+		lines.append("Main Journey · 25 Memories\n%s" % str(next_story.get("brief", "Investigate marked Hollows across the realm.")))
+
+	# 3. Realm Objective
+	var sigil_left := Game.TOTAL_SIGILS - Game.sigils_collected
+	var realm_sigil_status := "All %d star sigils recovered!" % Game.TOTAL_SIGILS if sigil_left <= 0 else "Recover star sigils (%d/%d) across the realm" % [Game.sigils_collected, Game.TOTAL_SIGILS]
+	lines.append("Realm Objective · The Star Sigils\n%s · %d waypoints lit" % [realm_sigil_status, Game.waypoints_activated])
+
+	# 4. Epilogue & Narrative Threads
 	var homecoming: String = Game.homecoming_objective()
 	if not homecoming.is_empty(): lines.append("Epilogue · The Promise Carried Home\n" + homecoming)
 	var dusk_objective: String = Game.dusk_lantern_objective()

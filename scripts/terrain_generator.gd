@@ -299,11 +299,15 @@ func get_height_at(x: float, z: float) -> float:
 		h = _carve(h, Vector2(x, z).distance_to(Vector2(pond.x, pond.y)), pond.z, SEA_LEVEL - POND_DEPTH)
 	if absf(z) < 3400.0:
 		h = _carve(h, absf(x - river_x(z)), RIVER_REACH, SEA_LEVEL - RIVER_DEPTH)
+	var max_blend := 0.0
+	var target_h := h
 	for pad in _nearby_village_pads(x, z):
 		var blend := _village_blend(x, z, pad)
-		if blend > 0.0:
-			h = lerpf(h, float(pad["height"]), blend)
-			break
+		if blend > max_blend:
+			max_blend = blend
+			target_h = float(pad["height"])
+	if max_blend > 0.0:
+		h = lerpf(h, target_h, max_blend)
 	return h
 
 
@@ -474,7 +478,8 @@ func _queue_mid_over_window() -> void:
 				node.queue_free()
 			_mid.erase(key)
 			if absi(mx - _mid_center.x) <= MID_RING and absi(mz - _mid_center.y) <= MID_RING:
-				_pending_mid.append(key)
+				if not _pending_mid.has(key):
+					_pending_mid.append(key)
 
 
 func _drain_queue() -> void:
