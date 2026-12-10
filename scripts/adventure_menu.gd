@@ -6,7 +6,7 @@ const UI := preload("res://scripts/ui_style.gd")
 const NpcAI := preload("res://scripts/npc_ai.gd")
 const TABS := ["Character", "Companions", "Echoes", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
 const HOME_TABS := ["Wardrobe", "Profile", "Settings", "Shop"]
-const GAME_TABS := ["Inventory", "Character", "Echoes", "Quests", "Wish", "Level Up", "Story"]
+const GAME_TABS := ["Inventory", "Character", "Quests", "Wish", "Level Up", "Story"]
 var home_mode := false
 var dialogue_site_id := ""
 var dialogue_companion_id := ""
@@ -936,11 +936,11 @@ func _quests() -> void:
 
 	_line("✦  THE SEVEN EXPANSION DUNGEONS & GUARDIANS  ✦", 18, UI.GOLD)
 	for d in Game.SEVEN_SEALS.EXPANSION_DUNGEONS:
-		_line("• %s — %s (%s) · Boss: %s" % [str(d["name"]), str(d["seal"]), str(d["region"]), str(d["boss"])], 13, UI.CYAN)
+		_line("• %s — %s (%s) · Boss: %s" % [str(d.get("name", "")), str(d.get("element", "")), str(d.get("region", "")), str(d.get("boss_name", ""))], 13, UI.CYAN)
 
 	_line("✦  THE SEVEN ANCIENT MAGIC DISCIPLINES  ✦", 18, UI.GOLD)
 	for m in Game.SEVEN_SEALS.MAGIC_DISCIPLINES:
-		_line("• %s (%s): %s" % [str(m["name"]), str(m["element"]), str(m["desc"])], 13, UI.TEXT)
+		_line("• %s: %s" % [str(m.get("name", "")), str(m.get("desc", ""))], 13, UI.TEXT)
 
 	_line("THE VALLEY REMEMBERS", 23, UI.ACCENT)
 	_line("Recover star sigils: %d / %d" % [Game.sigils_collected, Game.TOTAL_SIGILS])
@@ -1473,14 +1473,14 @@ func _dialogue() -> void:
 
 
 func _epilogue() -> void:
-	_line("✦  THE LAST STAR  ·  EPILOGUE  ✦", 26, UI.GOLD)
+	_line("THE LAST STAR", 30, UI.ACCENT)
 	if not bool(Game.guard_story.get("homecoming_done", false)):
 		_line("The promise has not yet been carried home.")
 		return
-	_line("When the world lost its light, one star remembered. It was never meant to shine alone.", 18)
+	_line("When the world lost its light, one star remembered. It was never meant to shine alone.", 20)
 	_line(Game.story_ending())
-	_action("▶  Play Grand Finale Cutscene · Renewal of Elaris", _play_grand_finale_cutscene)
-	_line("✦  THE JOURNEY CONTINUES  ✦", 20, UI.GOLD)
+	_action("▶ Play Grand Finale Cutscene · Renewal of Elaris", _play_grand_finale_cutscene)
+	_line("THE PROMISE CONTINUES", 22, UI.ACCENT)
 	_line("Elaris is still yours to explore. Your companions, unfinished quests and cleared Hollows remain available.")
 	_action("Return to the journey", close_menu)
 
@@ -1904,7 +1904,7 @@ func _story() -> void:
 		s_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 		s_box.add_child(s_lbl)
 
-	_line("✦  CINEMATIC MEMORIES & CUTSCENES  ✦", 18, UI.GOLD)
+	_line("CHRONICLE CUTSCENES", 18, UI.ACCENT)
 	_line("Relive the pivotal narrative milestones across Acts I–V:")
 	_build_cutscenes_chronicle()
 	if Game.wander != null:

@@ -354,10 +354,10 @@ func _build() -> void:
 	var bottom_center := VBoxContainer.new()
 	bottom_center.name = "BottomCenter"
 	bottom_center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_center.offset_left = -280
-	bottom_center.offset_right = 280
-	bottom_center.offset_top = -180
-	bottom_center.offset_bottom = -16
+	bottom_center.offset_left = -220
+	bottom_center.offset_right = 148
+	bottom_center.offset_top = -178
+	bottom_center.offset_bottom = -18
 	bottom_center.alignment = BoxContainer.ALIGNMENT_CENTER
 	bottom_center.add_theme_constant_override("separation", 6)
 	root.add_child(bottom_center)
@@ -380,7 +380,7 @@ func _build() -> void:
 	bottom_center.add_child(hp_box)
 
 	_hp_bar = ProgressBar.new()
-	_hp_bar.custom_minimum_size = Vector2(380, 20)
+	_hp_bar.custom_minimum_size = Vector2(360, 18)
 	_hp_bar.max_value = Game.max_hp()
 	_hp_bar.value = Game.current_hp()
 	_hp_bar.show_percentage = false
