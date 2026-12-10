@@ -78,8 +78,7 @@ func batch_meshes_to_multimesh(parent: Node3D, mesh: Mesh, material: Material, t
 func _apply_occlusion_culling() -> void:
 	var vp := get_viewport()
 	if vp != null:
-		# Enable engine hardware/software occlusion culling rasterizer
-		RenderingServer.viewport_set_occlusion_culling_enabled(vp.get_viewport_rid(), occlusion_culling_active)
+		vp.use_occlusion_culling = occlusion_culling_active
 
 
 func register_box_occluder(parent: Node3D, center: Vector3, size: Vector3) -> OccluderInstance3D:
@@ -239,33 +238,32 @@ func _apply_anti_aliasing() -> void:
 	var vp := get_viewport()
 	if vp == null:
 		return
-	var v_rid := vp.get_viewport_rid()
 
 	match current_aa_mode:
 		AAMode.DISABLED:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_DISABLED)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_DISABLED)
-			RenderingServer.viewport_set_use_taa(v_rid, false)
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
 		AAMode.FXAA:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_DISABLED)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_FXAA)
-			RenderingServer.viewport_set_use_taa(v_rid, false)
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			vp.use_taa = false
 		AAMode.TAA:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_DISABLED)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_DISABLED)
-			RenderingServer.viewport_set_use_taa(v_rid, true)
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = true
 		AAMode.MSAA_2X:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_2X)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_DISABLED)
-			RenderingServer.viewport_set_use_taa(v_rid, false)
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
 		AAMode.MSAA_4X:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_4X)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_DISABLED)
-			RenderingServer.viewport_set_use_taa(v_rid, false)
+			vp.msaa_3d = Viewport.MSAA_4X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
 		AAMode.MSAA_8X:
-			RenderingServer.viewport_set_msaa_3d(v_rid, RenderingServer.VIEWPORT_MSAA_8X)
-			RenderingServer.viewport_set_screen_space_aa(v_rid, RenderingServer.VIEWPORT_SCREEN_SPACE_AA_DISABLED)
-			RenderingServer.viewport_set_use_taa(v_rid, false)
+			vp.msaa_3d = Viewport.MSAA_8X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false
 
 
 ## -----------------------------------------------------------------------------
