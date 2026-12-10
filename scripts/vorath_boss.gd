@@ -30,8 +30,6 @@ var _timer := 2.5
 var _state := "rest"
 var _target := Vector3.ZERO
 var _last_hit_element := -1
-var _attack_count := 0
-var _beam_sweep_angle := 0.0
 
 static var _warning_material: StandardMaterial3D
 
@@ -163,7 +161,6 @@ func _physics_process(delta: float) -> void:
 
 
 func _pick_next_attack() -> void:
-	_attack_count += 1
 	_state = "telegraph"
 	_timer = 1.2 if phase >= 3 else 1.6
 	if is_instance_valid(_warning):

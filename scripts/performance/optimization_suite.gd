@@ -28,7 +28,6 @@ var lod_enabled: bool = true
 
 # Shared material cache to minimize pipeline state switches
 var _shared_materials: Dictionary = {}
-var _merged_mesh_parents: Dictionary = {}
 
 func _init() -> void:
 	instance = self

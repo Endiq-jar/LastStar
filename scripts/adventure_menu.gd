@@ -933,6 +933,15 @@ func _quests() -> void:
 					Game.complete_seven_seals_side(sid)
 					_refresh()
 				)
+
+	_line("✦  THE SEVEN EXPANSION DUNGEONS & GUARDIANS  ✦", 18, UI.GOLD)
+	for d in Game.SEVEN_SEALS.EXPANSION_DUNGEONS:
+		_line("• %s — %s (%s) · Boss: %s" % [str(d["name"]), str(d["seal"]), str(d["region"]), str(d["boss"])], 13, UI.CYAN)
+
+	_line("✦  THE SEVEN ANCIENT MAGIC DISCIPLINES  ✦", 18, UI.GOLD)
+	for m in Game.SEVEN_SEALS.MAGIC_DISCIPLINES:
+		_line("• %s (%s): %s" % [str(m["name"]), str(m["element"]), str(m["desc"])], 13, UI.TEXT)
+
 	_line("THE VALLEY REMEMBERS", 23, UI.ACCENT)
 	_line("Recover star sigils: %d / %d" % [Game.sigils_collected, Game.TOTAL_SIGILS])
 	_line("Clear wandering slimes: %d / 6" % mini(Game.slimes_defeated, 6))
