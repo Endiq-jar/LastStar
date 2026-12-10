@@ -130,7 +130,13 @@ func _style_menu() -> void:
 	get_node("LeftPanel/Panel/VBox/Blurb").visible = false
 	get_node("LeftPanel/Panel/VBox/Footer").visible = false
 	get_node("LeftPanel/Panel/VBox/Spacer").visible = false
-	panel.add_theme_stylebox_override("panel", UI.panel(28.0, 0.84))
+	panel.add_theme_stylebox_override("panel", UI.panel(30.0, 0.88))
+	var title_label := get_node("LeftPanel/Panel/VBox/Title") as Label
+	UI.title(title_label, 48)
+	var tagline := get_node("LeftPanel/Panel/VBox/Tagline") as Label
+	tagline.add_theme_color_override("font_color", UI.TEXT_DIM)
+	var party_label := get_node("LeftPanel/Panel/VBox/PartyLabel") as Label
+	party_label.add_theme_color_override("font_color", UI.ACCENT)
 	UI.button(start_btn, true)
 	UI.icon(start_btn, "Play")
 	UI.icon(quit_btn, "Return")
