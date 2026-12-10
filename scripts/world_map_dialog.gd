@@ -280,7 +280,7 @@ func _build_ui() -> void:
 	var title_lbl := Label.new()
 	title_lbl.text = "✦  WORLD MAP · ELARIS  ✦"
 	title_lbl.add_theme_font_size_override("font_size", 20)
-	title_lbl.add_theme_color_override("font_color", UI.ACCENT)
+	title_lbl.add_theme_color_override("font_color", UI.GOLD)
 	title_box.add_child(title_lbl)
 
 	_subtitle_label = Label.new()

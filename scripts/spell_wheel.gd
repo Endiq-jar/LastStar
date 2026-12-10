@@ -241,12 +241,12 @@ func _build_book_button() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.12, 0.10, 0.25, 0.88)
+	sb.bg_color = Color(0.06, 0.08, 0.14, 0.90)
 	sb.border_width_left = 2
 	sb.border_width_top = 2
 	sb.border_width_right = 2
 	sb.border_width_bottom = 2
-	sb.border_color = Color(0.76, 0.75, 0.98, 0.88)
+	sb.border_color = UI.GOLD
 	sb.corner_radius_top_left = int(BOOK_SIZE * 0.5)
 	sb.corner_radius_top_right = int(BOOK_SIZE * 0.5)
 	sb.corner_radius_bottom_left = int(BOOK_SIZE * 0.5)
@@ -287,16 +287,16 @@ func _build_editor() -> void:
 	_editor.add_child(v)
 
 	_editor_title = Label.new()
-	_editor_title.text = "✦  SPELL SLOT"
-	_editor_title.add_theme_font_size_override("font_size", 21)
-	_editor_title.add_theme_color_override("font_color", UI.TEXT)
+	_editor_title.text = "✦  SPELL SLOT ASSIGNMENT  ✦"
+	_editor_title.add_theme_font_size_override("font_size", 20)
+	_editor_title.add_theme_color_override("font_color", UI.GOLD)
 	v.add_child(_editor_title)
 
 	_editor_cat_btn = Button.new()
 	_editor_cat_btn.text = "Category: All"
 	_editor_cat_btn.custom_minimum_size = Vector2(0, 38)
-	_editor_cat_btn.add_theme_font_size_override("font_size", 15)
-	UI.button(_editor_cat_btn)
+	_editor_cat_btn.add_theme_font_size_override("font_size", 14)
+	UI.button(_editor_cat_btn, false, true)
 	_editor_cat_btn.pressed.connect(_cycle_editor_category)
 	v.add_child(_editor_cat_btn)
 
@@ -484,12 +484,12 @@ func _slot_style(has_spell: bool, ready_now: bool = true) -> StyleBoxFlat:
 	if _slot_styles.has(key):
 		return _slot_styles[key]
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.12, 0.10, 0.27, 0.86) if has_spell else Color(0.09, 0.08, 0.18, 0.55)
-	var border := Color(0.75, 0.9, 1.0, 0.75)
+	sb.bg_color = Color(0.06, 0.08, 0.14, 0.90) if has_spell else Color(0.04, 0.05, 0.10, 0.65)
+	var border := UI.EDGE
 	if has_spell and ready_now:
-		border = Color(0.80, 0.77, 1.0, 0.95)
+		border = UI.GOLD
 	elif has_spell:
-		border = Color(0.47, 0.44, 0.70, 0.7)
+		border = UI.CYAN
 	sb.border_width_left = 2
 	sb.border_width_top = 2
 	sb.border_width_right = 2

@@ -4,9 +4,9 @@ extends Control
 signal closed
 const UI := preload("res://scripts/ui_style.gd")
 const NpcAI := preload("res://scripts/npc_ai.gd")
-const TABS := ["Character", "Companions", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
+const TABS := ["Character", "Companions", "Echoes", "Inventory", "Quests", "Wish", "Level Up", "Shop", "Profile", "Settings", "Story", "Wardrobe", "Dialogue", "Finale", "Epilogue"]
 const HOME_TABS := ["Wardrobe", "Profile", "Settings", "Shop"]
-const GAME_TABS := ["Inventory", "Character", "Quests", "Wish", "Level Up", "Story"]
+const GAME_TABS := ["Inventory", "Character", "Echoes", "Quests", "Wish", "Level Up", "Story"]
 var home_mode := false
 var dialogue_site_id := ""
 var dialogue_companion_id := ""
@@ -42,6 +42,8 @@ var _chat_npc_key := ""
 var _chat_npc_name := ""
 var _active_chat_context: Dictionary = {}
 var _settings_key_input: LineEdit
+var _reconstructed_story_text := ""
+var _story_reconstruction_status := ""
 const ITEM_ICONS := {
 	"Potion": preload("res://icons/items/potion.svg"),
 	"Moonstone": preload("res://icons/items/moonstone.svg"),
@@ -61,6 +63,7 @@ func _ready() -> void:
 	_npc_ai.name = "NpcAI"
 	add_child(_npc_ai)
 	_npc_ai.connect("reply_ready", _on_npc_ai_reply)
+	_npc_ai.connect("story_reconstructed", _on_npc_ai_story_reconstructed)
 	_build()
 	Game.collection_changed.connect(_refresh)
 
@@ -238,6 +241,7 @@ func _refresh() -> void:
 	match _tab:
 		"Character": _character()
 		"Companions": _companions()
+		"Echoes": _echoes()
 		"Inventory": _inventory()
 		"Quests": _quests()
 		"Wish": _wish()
@@ -256,16 +260,300 @@ func _refresh() -> void:
 
 func _character() -> void:
 	var current := Game.character()
-	_line("%s  ·  %s" % [current["name"], current["title"]], 27, UI.ACCENT)
-	_line("%s   |   Level %d / 10   |   %s" % [current["element"], Game.character_levels[Game.party_index], current["weapon"]])
-	_line("HP %.0f / %.0f     ATK %.1f     Light %.0f / %.0f (%.1f/s)" % [Game.current_hp(), Game.max_hp(), Game.attack_power(), Game.energy, Game.max_energy(), Game.light_regen_rate()])
-	_line("Skill: %s     Burst: %s" % [current["skill_name"], current["burst_name"]])
-	_line("TRAVELLING PARTY", 14, UI.ACCENT)
+	var c_name: String = str(current.get("name", "Hero"))
+	var c_elem: String = str(current.get("element", "Anemo"))
+	var elem_col: Color = UI.element_color(c_elem)
+	var c_lvl: int = Game.character_levels[Game.party_index]
+
+	# Character Showcase Card (Genshin / WuWa style)
+	var showcase := PanelContainer.new()
+	showcase.custom_minimum_size = Vector2(0, 160)
+	showcase.add_theme_stylebox_override("panel", UI.panel(14.0, 0.85))
+	_body.add_child(showcase)
+
+	var sc_hbox := HBoxContainer.new()
+	sc_hbox.add_theme_constant_override("separation", 18)
+	showcase.add_child(sc_hbox)
+
+	# Avatar Portrait with gold border frame
+	var port_frame := PanelContainer.new()
+	port_frame.custom_minimum_size = Vector2(120, 120)
+	var pf_style := StyleBoxFlat.new()
+	pf_style.bg_color = Color(0.08, 0.10, 0.18, 0.9)
+	pf_style.border_width_left = 2
+	pf_style.border_width_top = 2
+	pf_style.border_width_right = 2
+	pf_style.border_width_bottom = 2
+	pf_style.border_color = UI.GOLD
+	pf_style.corner_radius_top_left = 10
+	pf_style.corner_radius_top_right = 10
+	pf_style.corner_radius_bottom_left = 10
+	pf_style.corner_radius_bottom_right = 10
+	port_frame.add_theme_stylebox_override("panel", pf_style)
+	sc_hbox.add_child(port_frame)
+
+	var port_tex := TextureRect.new()
+	port_tex.custom_minimum_size = Vector2(116, 116)
+	port_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	port_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if UI.ICONS.has(c_name):
+		port_tex.texture = UI.ICONS[c_name]
+	port_frame.add_child(port_tex)
+
+	# Details Box
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_constant_override("separation", 6)
+	sc_hbox.add_child(details)
+
+	var header_line := HBoxContainer.new()
+	header_line.add_theme_constant_override("separation", 10)
+	details.add_child(header_line)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "%s  ·  %s" % [c_name, current.get("title", "Wayfarer")]
+	name_lbl.add_theme_font_size_override("font_size", 22)
+	name_lbl.add_theme_color_override("font_color", UI.GOLD)
+	header_line.add_child(name_lbl)
+
+	var elem_badge := Label.new()
+	elem_badge.text = "✦ %s" % c_elem
+	elem_badge.add_theme_font_size_override("font_size", 16)
+	elem_badge.add_theme_color_override("font_color", elem_col)
+	header_line.add_child(elem_badge)
+
+	var stars := Label.new()
+	stars.text = "★★★★★"
+	stars.add_theme_font_size_override("font_size", 14)
+	stars.add_theme_color_override("font_color", UI.GOLD)
+	header_line.add_child(stars)
+
+	var meta_lbl := Label.new()
+	meta_lbl.text = "Level %d / 10   |   Weapon: %s" % [c_lvl, current.get("weapon", "Blade")]
+	meta_lbl.add_theme_font_size_override("font_size", 14)
+	meta_lbl.add_theme_color_override("font_color", Color(0.85, 0.90, 1.0))
+	details.add_child(meta_lbl)
+
+	var stats_grid := GridContainer.new()
+	stats_grid.columns = 3
+	stats_grid.add_theme_constant_override("h_separation", 24)
+	stats_grid.add_theme_constant_override("v_separation", 4)
+	details.add_child(stats_grid)
+
+	var s_hp := Label.new()
+	s_hp.text = "Max HP:  %.0f / %.0f" % [Game.current_hp(), Game.max_hp()]
+	s_hp.add_theme_font_size_override("font_size", 13)
+	s_hp.add_theme_color_override("font_color", Color(0.3, 0.9, 0.6))
+	stats_grid.add_child(s_hp)
+
+	var s_atk := Label.new()
+	s_atk.text = "Base ATK:  %.1f" % Game.attack_power()
+	s_atk.add_theme_font_size_override("font_size", 13)
+	s_atk.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+	stats_grid.add_child(s_atk)
+
+	var s_light := Label.new()
+	s_light.text = "Energy / Light:  %.0f / %.0f (%.1f/s)" % [Game.energy, Game.max_energy(), Game.light_regen_rate()]
+	s_light.add_theme_font_size_override("font_size", 13)
+	s_light.add_theme_color_override("font_color", Color(0.75, 0.70, 1.0))
+	stats_grid.add_child(s_light)
+
+	var talents_lbl := Label.new()
+	talents_lbl.text = "Resonance Skill: %s   ·   Resonance Liberation: %s" % [current.get("skill_name", "Skill"), current.get("burst_name", "Burst")]
+	talents_lbl.add_theme_font_size_override("font_size", 13)
+	talents_lbl.add_theme_color_override("font_color", Color(0.9, 0.92, 0.98))
+	details.add_child(talents_lbl)
+
+	_line("TRAVELLING PARTY / RESONATOR ROSTER", 15, UI.GOLD)
 	for i in range(Game.PARTY.size()):
 		var data: Dictionary = Game.PARTY[i]
-		_action("%s   ·   %s   ·   Level %d%s" % [data["name"], data["element"], Game.character_levels[i], "   (active)" if i == Game.party_index else ""], _switch.bind(i))
-	_line("COMPANIONS", 14, UI.ACCENT)
+		var is_active: bool = (i == Game.party_index)
+		var p_name: String = str(data.get("name", "Hero"))
+		var p_elem: String = str(data.get("element", "Anemo"))
+		var p_lvl: int = Game.character_levels[i]
+		var prefix := "▶ " if is_active else "  "
+		_action("%s[%d]  %s   ·   %s   ·   Level %d%s" % [prefix, i + 1, p_name, p_elem, p_lvl, "   (ACTIVE)" if is_active else ""], _switch.bind(i))
+
+	_line("COMPANIONS", 15, UI.GOLD)
 	_action("Companions (%d / %d active) · Bonds, Synergies & Quests" % [Game.active_companions().size(), Game.MAX_ACTIVE_COMPANIONS], _select.bind("Companions"))
+
+	_line("ECHOES & SONATA RESONANCE", 15, UI.GOLD)
+	var sonata_counts := Game.get_active_sonatas()
+	var sonata_str := ""
+	for sn in sonata_counts:
+		sonata_str += "%s (%d/5)  " % [sn, sonata_counts[sn]]
+	if sonata_str.is_empty():
+		sonata_str = "None active"
+	_line("Active Sonata: %s · Crit Rate: %.1f%% · ATK Bonus: +%.0f" % [sonata_str, Game.get_echo_crit_rate() * 100.0, Game.get_echo_atk_bonus()], 13, UI.TEXT)
+	_action("✦ Manage Echoes & Sonata Effects (%d Collected) ✦" % Game.echo_inventory.size(), _select.bind("Echoes"))
+
+
+func _echoes() -> void:
+	var sonata_panel := PanelContainer.new()
+	sonata_panel.custom_minimum_size = Vector2(0, 110)
+	sonata_panel.add_theme_stylebox_override("panel", UI.panel(12.0, 0.85))
+	_body.add_child(sonata_panel)
+
+	var sp_vbox := VBoxContainer.new()
+	sp_vbox.add_theme_constant_override("separation", 6)
+	sonata_panel.add_child(sp_vbox)
+
+	var sp_title := Label.new()
+	sp_title.text = "✦  SONATA RESONANCE EFFECTS (WUTHERING WAVES / GENSHIN ARTIFACTS)  ✦"
+	sp_title.add_theme_font_size_override("font_size", 15)
+	sp_title.add_theme_color_override("font_color", UI.GOLD)
+	sp_vbox.add_child(sp_title)
+
+	var sonata_counts: Dictionary = Game.get_active_sonatas()
+	for s_name in Game.SONATA_SETS:
+		var s_data: Dictionary = Game.SONATA_SETS[s_name]
+		var count: int = int(sonata_counts.get(s_name, 0))
+		var s_color: Color = s_data.get("color", UI.TEXT)
+		var is_2pc := count >= 2
+		var is_5pc := count >= 5
+		var status_text := "[5-Piece Active]" if is_5pc else ("[2-Piece Active]" if is_2pc else "[Inactive]")
+
+		var row := Label.new()
+		row.text = "• %s (%d/5) %s: 2pc: %s | 5pc: %s" % [s_name, count, status_text, str(s_data["two_piece"]), str(s_data["five_piece"])]
+		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_theme_font_size_override("font_size", 13)
+		row.add_theme_color_override("font_color", s_color if (is_2pc or is_5pc) else Color(0.6, 0.65, 0.75, 0.7))
+		sp_vbox.add_child(row)
+
+	_line("✦ EQUIPPED ECHO SLOTS (5 SLOTS)", 17, UI.ACCENT)
+	for slot_idx in range(5):
+		var slot_card := PanelContainer.new()
+		slot_card.custom_minimum_size = Vector2(0, 72)
+		slot_card.add_theme_stylebox_override("panel", UI.panel(10.0, 0.75))
+		_body.add_child(slot_card)
+
+		var sc_hbox := HBoxContainer.new()
+		sc_hbox.add_theme_constant_override("separation", 12)
+		slot_card.add_child(sc_hbox)
+
+		var slot_label := Label.new()
+		var slot_role := "MAIN ECHO (Active Skill)" if slot_idx == 0 else "SUB ECHO %d" % slot_idx
+		slot_label.text = "Slot %d\n[%s]" % [slot_idx + 1, slot_role]
+		slot_label.custom_minimum_size = Vector2(140, 0)
+		slot_label.add_theme_font_size_override("font_size", 13)
+		slot_label.add_theme_color_override("font_color", UI.GOLD if slot_idx == 0 else UI.ACCENT)
+		sc_hbox.add_child(slot_label)
+
+		var eq_id = Game.equipped_echoes[slot_idx]
+		if eq_id == null or str(eq_id).is_empty():
+			var empty_lbl := Label.new()
+			empty_lbl.text = "Empty slot — select an Echo from the roster below to equip."
+			empty_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			empty_lbl.add_theme_font_size_override("font_size", 13)
+			empty_lbl.add_theme_color_override("font_color", Color(0.65, 0.7, 0.8, 0.6))
+			sc_hbox.add_child(empty_lbl)
+		else:
+			var echo: Dictionary = Game.get_echo_by_id(str(eq_id))
+			var info_vbox := VBoxContainer.new()
+			info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sc_hbox.add_child(info_vbox)
+
+			var e_title := Label.new()
+			var stars := "★".repeat(clampi(int(echo.get("rarity", 3)), 1, 5))
+			e_title.text = "%s %s (Lv. %d) · %s" % [stars, str(echo.get("name", "Echo")), int(echo.get("level", 1)), str(echo.get("sonata", ""))]
+			e_title.add_theme_font_size_override("font_size", 14)
+			var s_color: Color = Game.SONATA_SETS.get(str(echo.get("sonata", "")), {}).get("color", UI.ACCENT)
+			e_title.add_theme_color_override("font_color", s_color)
+			info_vbox.add_child(e_title)
+
+			var ms: Dictionary = echo.get("main_stat", {})
+			var e_stats := Label.new()
+			e_stats.text = "Main: %s +%.1f" % [str(ms.get("stat", "Stat")), float(ms.get("value", 0.0))]
+			e_stats.add_theme_font_size_override("font_size", 12)
+			e_stats.add_theme_color_override("font_color", UI.TEXT)
+			info_vbox.add_child(e_stats)
+
+			var tune_btn := Button.new()
+			tune_btn.text = "Tune / Lv+1"
+			tune_btn.custom_minimum_size = Vector2(90, 36)
+			UI.button(tune_btn)
+			tune_btn.pressed.connect(func():
+				Game.tune_echo(str(eq_id))
+				_refresh()
+			)
+			sc_hbox.add_child(tune_btn)
+
+			var unequip_btn := Button.new()
+			unequip_btn.text = "Unequip"
+			unequip_btn.custom_minimum_size = Vector2(80, 36)
+			UI.button(unequip_btn)
+			unequip_btn.pressed.connect(func():
+				Game.unequip_echo(slot_idx)
+				_refresh()
+			)
+			sc_hbox.add_child(unequip_btn)
+
+	_line("✦ ECHO ROSTER (%d Collected)" % Game.echo_inventory.size(), 17, UI.GOLD)
+	for echo_entry in Game.echo_inventory:
+		if not (echo_entry is Dictionary):
+			continue
+		var eid: String = str(echo_entry.get("id", ""))
+		var ename: String = str(echo_entry.get("name", "Echo"))
+		var esonata: String = str(echo_entry.get("sonata", ""))
+		var erarity: int = int(echo_entry.get("rarity", 3))
+		var elev: int = int(echo_entry.get("level", 1))
+		var ms: Dictionary = echo_entry.get("main_stat", {})
+		var subs: Array = echo_entry.get("sub_stats", [])
+
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(0, 64)
+		card.add_theme_stylebox_override("panel", UI.panel(8.0, 0.70))
+		_body.add_child(card)
+
+		var chbox := HBoxContainer.new()
+		chbox.add_theme_constant_override("separation", 10)
+		card.add_child(chbox)
+
+		var civbox := VBoxContainer.new()
+		civbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chbox.add_child(civbox)
+
+		var cstars := "★".repeat(clampi(erarity, 1, 5))
+		var chead := Label.new()
+		chead.text = "%s %s (Lv. %d) — Sonata: %s" % [cstars, ename, elev, esonata]
+		chead.add_theme_font_size_override("font_size", 13)
+		var sc: Color = Game.SONATA_SETS.get(esonata, {}).get("color", UI.ACCENT)
+		chead.add_theme_color_override("font_color", sc)
+		civbox.add_child(chead)
+
+		var sub_txt := ""
+		for s in subs:
+			if s is Dictionary:
+				sub_txt += " | %s +%.1f" % [str(s.get("stat", "")), float(s.get("value", 0.0))]
+		var cstat := Label.new()
+		cstat.text = "Main: %s +%.1f%s" % [str(ms.get("stat", "Stat")), float(ms.get("value", 0.0)), sub_txt]
+		cstat.add_theme_font_size_override("font_size", 12)
+		cstat.add_theme_color_override("font_color", UI.TEXT)
+		civbox.add_child(cstat)
+
+		var equipped_slot := -1
+		for s_idx in range(Game.equipped_echoes.size()):
+			if str(Game.equipped_echoes[s_idx]) == eid:
+				equipped_slot = s_idx
+				break
+
+		if equipped_slot >= 0:
+			var eq_tag := Label.new()
+			eq_tag.text = "[Slot %d]" % (equipped_slot + 1)
+			eq_tag.add_theme_font_size_override("font_size", 12)
+			eq_tag.add_theme_color_override("font_color", UI.GOLD)
+			chbox.add_child(eq_tag)
+		else:
+			for target_s in range(5):
+				var eq_btn := Button.new()
+				eq_btn.text = "Equip S%d" % (target_s + 1)
+				eq_btn.custom_minimum_size = Vector2(65, 32)
+				UI.button(eq_btn)
+				eq_btn.pressed.connect(func():
+					Game.equip_echo(target_s, eid)
+					_refresh()
+				)
+				chbox.add_child(eq_btn)
 
 
 func _switch(index: int) -> void:
@@ -274,15 +562,19 @@ func _switch(index: int) -> void:
 
 
 func _inventory() -> void:
-	_line("QUEST EQUIPMENT & BLUEPRINTS", 20, UI.ACCENT)
-	_line("Weapons are stored separately from backpack slots. They use the sword user's melee attacks; other characters keep their own weapons.")
-	_action("Weapons · %d / %d owned · %s" % [Game.owned_weapons.size(), Game.WEAPONS.COUNT, "Hide" if _show_weapons else "Show"], _toggle_weapons)
+	_line("✦  RESONATOR ARSENAL & WEAPONS  ✦", 20, UI.GOLD)
+	_line("Weapons are forged with unique elemental resonances. Swapping weapons dynamically scales attack power across all combos.")
+	_action("✦  Weapons Arsenal · %d / %d Collected · %s" % [Game.owned_weapons.size(), Game.WEAPONS.COUNT, "Collapse" if _show_weapons else "Expand"], _toggle_weapons)
 	if _show_weapons:
-		_action("Default weapon%s" % (" · Equipped" if Game.equipped_weapon == "" else ""), _equip_reward_weapon.bind(""), Game.equipped_weapon != "")
+		_action("Default Blade%s" % (" · [EQUIPPED]" if Game.equipped_weapon == "" else ""), _equip_reward_weapon.bind(""), Game.equipped_weapon != "")
 		for number in range(Game.WEAPONS.COUNT):
 			var id: String = Game.WEAPONS.id_for_index(number)
 			if Game.owned_weapons.has(id):
-				_action("%s · +%d%% attack%s" % [Game.WEAPONS.name_for_id(id), roundi(Game.WEAPONS.bonus(id) * 100.0), " · Equipped" if Game.equipped_weapon == id else " · Equip"], _equip_reward_weapon.bind(id), Game.equipped_weapon != id)
+				var stars := "★★★★★" if number >= 70 else "★★★★"
+				var bonus_pct := roundi(Game.WEAPONS.bonus(id) * 100.0)
+				var is_eq: bool = (Game.equipped_weapon == id)
+				var eq_tag := " · [EQUIPPED]" if is_eq else " · Equip"
+				_action("%s  %s · +%d%% ATK%s" % [stars, Game.WEAPONS.name_for_id(id), bonus_pct, eq_tag], _equip_reward_weapon.bind(id), not is_eq)
 	_line("ARMOR", 18, UI.ACCENT)
 	if Game.owned_wayfarer_armor:
 		_action("Wayfarer armor · 10% damage reduction · %s" % ("Unequip" if Game.equipped_wayfarer_armor else "Equip"), _toggle_armor)
@@ -402,14 +694,51 @@ func _quests() -> void:
 	if not wander_objective.is_empty(): _line("Side · The Wander That Waited: " + wander_objective)
 	var harbor_objective: String = Game.harbor_story_objective()
 	if not harbor_objective.is_empty(): _line("Side · A Bell Between Shores: " + harbor_objective)
-	_line("STORY PATH", 18, UI.ACCENT)
-	_line("1. Complete Ilyra's A Light Remembered; accept and resolve A Memory in the Hollow. 2. In each settlement, complete the named leader's main quest for a written dungeon guide. 3. Clear the original 100 Hollows, then enter the Last Seal in Aetheris.")
-	_line("First tier: %d / 20 named memory Hollows cleared. The next 20 regional expeditions unlock afterwards; their enemies have 20× health and damage, and trials deal 20× damage. Many attacks are lethal in one hit." % Game.first_tier_clear_count())
-	_line("Second tier: %d / 20 cleared. The following 20 are 25× stronger again (500× the first tier). These values have not been balanced for a normal playthrough." % Game.second_tier_clear_count())
-	_line("Third tier: %d / 20 cleared. The next 20 are 15× stronger again (7,500× the first tier)." % Game.third_tier_clear_count())
-	_line("Fourth tier: %d / 20 cleared. The next 20 are 2× stronger again (15,000× the first tier)." % Game.fourth_tier_clear_count())
-	_line("Hollow resonance: completing each group of 20 grants an offensive multiplier in the next appropriate tier: 10×, 200×, 2,000× and 3,000×. It does not apply outdoors or reduce enemy damage. The Last Seal uses the final attunement. These values still need playtesting.")
-	_line("Total Hollows cleared: %d / 105. Original Hollows cleared for the finale: %d / 100. Side quests grant equipment and spell blueprints." % [Game.dungeon_count(), Game.original_hollow_clear_count()])
+	_line("✦  ABYSSAL EXPEDITIONS · THE 100 HOLLOWS  ✦", 20, UI.GOLD)
+	_line("Conquer the 100 abyssal hollow chambers across five ascending difficulty tiers to attune the Last Seal in Aetheris.")
+	var h_panel := PanelContainer.new()
+	h_panel.add_theme_stylebox_override("panel", UI.panel(12.0, 0.85))
+	_body.add_child(h_panel)
+	var h_vbox := VBoxContainer.new()
+	h_vbox.add_theme_constant_override("separation", 6)
+	h_panel.add_child(h_vbox)
+
+	var h_prog := Label.new()
+	h_prog.text = "✦ Total Hollows Cleared: %d / 100  (Overall: %d / 105)" % [Game.original_hollow_clear_count(), Game.dungeon_count()]
+	h_prog.add_theme_font_size_override("font_size", 15)
+	h_prog.add_theme_color_override("font_color", UI.GOLD)
+	h_vbox.add_child(h_prog)
+
+	var t1 := Label.new()
+	t1.text = "• Tier I (Chambers 1–20): %d / 20 Cleared · 10× Resonance" % Game.first_tier_clear_count()
+	t1.add_theme_font_size_override("font_size", 13)
+	t1.add_theme_color_override("font_color", UI.CYAN)
+	h_vbox.add_child(t1)
+
+	var t2 := Label.new()
+	t2.text = "• Tier II (Chambers 21–40): %d / 20 Cleared · 200× Resonance" % Game.second_tier_clear_count()
+	t2.add_theme_font_size_override("font_size", 13)
+	t2.add_theme_color_override("font_color", Color(0.85, 0.88, 1.0))
+	h_vbox.add_child(t2)
+
+	var t3 := Label.new()
+	t3.text = "• Tier III (Chambers 41–60): %d / 20 Cleared · 2,000× Resonance" % Game.third_tier_clear_count()
+	t3.add_theme_font_size_override("font_size", 13)
+	t3.add_theme_color_override("font_color", Color(0.85, 0.88, 1.0))
+	h_vbox.add_child(t3)
+
+	var t4 := Label.new()
+	t4.text = "• Tier IV (Chambers 61–80): %d / 20 Cleared · 3,000× Resonance" % Game.fourth_tier_clear_count()
+	t4.add_theme_font_size_override("font_size", 13)
+	t4.add_theme_color_override("font_color", Color(0.85, 0.88, 1.0))
+	h_vbox.add_child(t4)
+
+	var t5 := Label.new()
+	t5.text = "• Tier V (Chambers 81–100): The Last Seal Descent · Final Attunement"
+	t5.add_theme_font_size_override("font_size", 13)
+	t5.add_theme_color_override("font_color", UI.GOLD)
+	h_vbox.add_child(t5)
+
 	if bool(story.get("keeper_defeated", false)):
 		_line("Epilogue · Seven Witnesses: %d / 7 lights offered at the Last Seal. Return to its heart to hear the recorded promises; this is optional and does not change rewards." % Game.renewal_count())
 	_line("THE MAIN JOURNEY · 25 MEMORIES", 18, UI.ACCENT)
@@ -538,6 +867,72 @@ func _quests() -> void:
 			var delta: Vector2 = site["resolved"] - Vector2(player.global_position.x, player.global_position.z)
 			var direction := "Here" if delta.length() < 30.0 else ("%s %s" % ["North" if delta.y < 0 else "South", "East" if delta.x > 0 else "West"])
 			_line("%s · %s · %dm" % [site["name"], direction, int(delta.length())])
+
+	_line("✦  EXPANSION: THE SEVEN SEALS · THE WORLD BEYOND THE DUNGEONS  ✦", 22, UI.GOLD)
+	var seals_active: bool = Game.is_seven_seals_active()
+	if not seals_active:
+		_line("Status: Dormant · The Seven Seals Campaign begins after conquering the Last Seal and escaping the collapse.", 14, Color(0.7, 0.75, 0.85))
+	else:
+		_line("Status: ACTIVE · The Crimson Sky has unfolded across Astra.", 15, Color(1.0, 0.45, 0.45))
+
+	var cur_arc_idx: int = Game.seven_seals_arc
+	var arc_meta := {}
+	for a in Game.SEVEN_SEALS.ARCS:
+		if int(a["index"]) == cur_arc_idx:
+			arc_meta = a
+			break
+	if not arc_meta.is_empty():
+		_line("Active Arc: %s — %s" % [str(arc_meta["tag"]), str(arc_meta["title"])], 17, UI.GOLD)
+		_line(str(arc_meta["desc"]), 13, UI.TEXT)
+
+	var cur_mq_id: String = Game.seven_seals_main_quest
+	var cur_mq := {}
+	for mq in Game.SEVEN_SEALS.MAIN_QUESTS:
+		if str(mq["id"]) == cur_mq_id:
+			cur_mq = mq
+			break
+	if not cur_mq.is_empty():
+		var mq_completed: bool = Game.seven_seals_completed_main.has(cur_mq_id)
+		var status_str := "Completed" if mq_completed else "Active"
+		_line("Main Quest: %s · [%s]" % [str(cur_mq["title"]), status_str], 16, UI.CYAN)
+		_line("Objective: %s" % str(cur_mq["objective"]), 14, Color(0.9, 0.95, 1.0))
+		_line("Reward: %s" % str(cur_mq["reward_text"]), 13, Color(1.0, 0.85, 0.5))
+		if not mq_completed and seals_active:
+			_action("Progress / Complete Main Quest: %s" % str(cur_mq["title"]), func():
+				Game.complete_seven_seals_main(cur_mq_id)
+				_refresh()
+			)
+
+	_line("✦  THE 15 EXPANSION MAIN QUESTS (ARCS I–VI)  ✦", 18, UI.GOLD)
+	for mq_entry in Game.SEVEN_SEALS.MAIN_QUESTS:
+		var qid: String = str(mq_entry["id"])
+		var is_done: bool = Game.seven_seals_completed_main.has(qid)
+		var is_cur: bool = (qid == cur_mq_id)
+		var tag := " [COMPLETED]" if is_done else (" [ACTIVE]" if is_cur else " [LOCKED]")
+		_line("• %s: %s%s" % [qid.to_upper(), str(mq_entry["title"]), tag], 14, UI.CYAN if is_cur else (Color(0.65, 0.94, 0.72) if is_done else Color(0.6, 0.65, 0.75)))
+
+	_line("✦  THE 65 REGIONAL EXPANSION SIDE QUESTS  ✦", 18, UI.GOLD)
+	_line("Authored quests spanning all 7 regions: Fallen Frontier, Aurelion, Shinkai, Tianlong, Nivara, Elyndor, and Origin Realm.")
+	var sq_completed_count: int = Game.seven_seals_completed_side.size()
+	_line("Expansion Side Quests Completed: %d / 65" % sq_completed_count, 14, UI.ACCENT)
+
+	for region_name in ["Fallen Frontier", "Aurelion", "Shinkai", "Tianlong", "Nivara", "Elyndor", "Origin Realm"]:
+		var regional_list: Array = []
+		for sq in Game.SEVEN_SEALS.SIDE_QUESTS:
+			if str(sq.get("region", "")) == region_name:
+				regional_list.append(sq)
+		_line("— %s (%d Quests) —" % [region_name.to_upper(), regional_list.size()], 15, UI.GOLD)
+		for sq in regional_list:
+			var sid: String = str(sq["id"])
+			var is_sq_done: bool = Game.seven_seals_completed_side.has(sid)
+			var arch_tag: String = str(sq["archetype"]).to_upper()
+			var sq_status := "[Completed]" if is_sq_done else "[Available]"
+			_line("[%s] #%02d %s · %s: %s" % [arch_tag, int(sq["num"]), str(sq["title"]), sq_status, str(sq["objective"])], 13, Color(0.65, 0.94, 0.72) if is_sq_done else UI.TEXT)
+			if not is_sq_done and seals_active:
+				_action("Complete Side Quest: %s" % str(sq["title"]), func():
+					Game.complete_seven_seals_side(sid)
+					_refresh()
+				)
 	_line("THE VALLEY REMEMBERS", 23, UI.ACCENT)
 	_line("Recover star sigils: %d / %d" % [Game.sigils_collected, Game.TOTAL_SIGILS])
 	_line("Clear wandering slimes: %d / 6" % mini(Game.slimes_defeated, 6))
@@ -548,10 +943,57 @@ func _quests() -> void:
 
 
 func _wish() -> void:
-	_line("STARFALL WISH", 26, UI.ACCENT)
-	_line("Spend 30 earned starlight for one random collectible. Every item has an equal chance; duplicates are kept. No real money or online purchases.")
-	_line("Possible treasures: %s" % ", ".join(PackedStringArray(Game.WISH_ITEMS)))
-	_action("✦  Make one wish   ·   30 starlight", _make_wish, Game.starlight >= 30 and Game.inventory_used() < Game.inventory_capacity())
+	# Genshin / WuWa Gacha Convene Banner
+	var banner := PanelContainer.new()
+	banner.custom_minimum_size = Vector2(0, 200)
+	var b_style := StyleBoxFlat.new()
+	b_style.bg_color = Color(0.06, 0.08, 0.16, 0.95)
+	b_style.border_width_left = 2
+	b_style.border_width_top = 2
+	b_style.border_width_right = 2
+	b_style.border_width_bottom = 2
+	b_style.border_color = UI.GOLD
+	b_style.corner_radius_top_left = 14
+	b_style.corner_radius_top_right = 14
+	b_style.corner_radius_bottom_left = 14
+	b_style.corner_radius_bottom_right = 14
+	banner.add_theme_stylebox_override("panel", b_style)
+	_body.add_child(banner)
+
+	var b_box := VBoxContainer.new()
+	b_box.add_theme_constant_override("separation", 8)
+	banner.add_child(b_box)
+
+	var b_header := Label.new()
+	b_header.text = "✦  CELESTIAL RESONANCE  ·  EVENT CONVENE  ✦"
+	b_header.add_theme_font_size_override("font_size", 22)
+	b_header.add_theme_color_override("font_color", UI.GOLD)
+	b_box.add_child(b_header)
+
+	var b_sub := Label.new()
+	b_sub.text = "Spend 30 earned Starlight to convene for rare relics, treasures, and catalysts. Equal drop rate; duplicates preserved. Pure offline progression."
+	b_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b_sub.add_theme_font_size_override("font_size", 14)
+	b_sub.add_theme_color_override("font_color", Color(0.9, 0.93, 1.0))
+	b_box.add_child(b_sub)
+
+	var b_pool := Label.new()
+	b_pool.text = "Available Treasures:  %s" % ", ".join(PackedStringArray(Game.WISH_ITEMS))
+	b_pool.add_theme_font_size_override("font_size", 13)
+	b_pool.add_theme_color_override("font_color", UI.CYAN)
+	b_box.add_child(b_pool)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 16)
+	b_box.add_child(btn_row)
+
+	var wish1_btn := Button.new()
+	wish1_btn.text = "✦ Convene x1  (30 Starlight)"
+	wish1_btn.custom_minimum_size = Vector2(230, 48)
+	UI.button(wish1_btn, true, true)
+	wish1_btn.disabled = not (Game.starlight >= 30 and Game.inventory_used() < Game.inventory_capacity())
+	wish1_btn.pressed.connect(_make_wish)
+	btn_row.add_child(wish1_btn)
 
 
 func _make_wish() -> void:
@@ -561,13 +1003,18 @@ func _make_wish() -> void:
 
 
 func _level_up() -> void:
-	_line("CHARACTER PROGRESSION", 23, UI.ACCENT)
-	_line("Levels increase attack power by 12% each. Maximum level: 10.")
+	_line("✦  RESONATOR ASCENSION & ENHANCEMENT  ✦", 22, UI.GOLD)
+	_line("Levels increase base ATK scaling by +12% per rank. Maximum Ascension: Level 10.")
 	for i in range(Game.PARTY.size()):
+		var char_data: Dictionary = Game.PARTY[i]
+		var c_name: String = str(char_data.get("name", "Hero"))
+		var c_elem: String = str(char_data.get("element", "Anemo"))
 		var level: int = Game.character_levels[i]
 		var cost := level * 50
-		var suffix := "MAX LEVEL" if level >= 10 else "%d Ane" % cost
-		_action("%s   ·   Lv. %d   →   %s" % [Game.PARTY[i]["name"], level, suffix], _upgrade.bind(i), level < 10 and Game.coins >= cost)
+		var suffix := "MAX ASCENSION" if level >= 10 else "%d Ane" % cost
+		var is_max := level >= 10
+		var can_afford := (not is_max) and (Game.coins >= cost)
+		_action("✦ %s · %s  |  Lv. %d / 10  →  %s" % [c_name, c_elem, level, suffix], _upgrade.bind(i), can_afford)
 
 
 func _upgrade(index: int) -> void:
@@ -578,17 +1025,17 @@ func _upgrade(index: int) -> void:
 func _shop() -> void:
 	var local_shop: Dictionary = Game.SETTLEMENT_SHOPS.by_id(shop_site_id)
 	if local_shop.is_empty():
-		_line("THE WANDERER'S SHOP", 23, UI.ACCENT)
+		_line("✦  THE SOUVENIR EXCHANGE & SHOP  ✦", 22, UI.GOLD)
 	else:
-		_line(str(local_shop["name"]).to_upper(), 23, UI.ACCENT)
+		_line("✦  %s  ✦" % str(local_shop["name"]).to_upper(), 22, UI.GOLD)
 		_line("%s: Welcome to %s. Browse our local stock or trade treasures you already carry." % [local_shop["merchant"], SETTLEMENTS.by_id(shop_site_id)["name"]])
 		var local_item := str(local_shop["item"])
 		_action("Buy %s · %d Ane" % [local_item, Game.SETTLEMENT_SHOPS.BUY_PRICE], _buy_local_collectible, Game.coins >= Game.SETTLEMENT_SHOPS.BUY_PRICE and Game.inventory_used() < Game.inventory_capacity())
-		_line("Sell treasures · %d Ane each" % Game.SETTLEMENT_SHOPS.SELL_PRICE, 16, UI.ACCENT)
+		_line("Sell treasures · %d Ane each" % Game.SETTLEMENT_SHOPS.SELL_PRICE, 16, UI.CYAN)
 		for item in Game.WISH_ITEMS:
 			var count := int(Game.collectibles.get(item, 0))
 			_action("Sell %s · owned %d" % [item, count], _sell_local_collectible.bind(item), count > 0)
-		_line("TRAVELLER SUPPLIES", 18, UI.ACCENT)
+		_line("✦  TRAVELLER SUPPLIES & COMMODITIES  ✦", 18, UI.GOLD)
 	_line("Offline supplies only. Ane are earned by playing.")
 	_action("Healing potion   ·   25 Ane", _buy_potion, Game.coins >= 25 and Game.inventory_used() < Game.inventory_capacity())
 	_line("Potions require an empty inventory slot.")
@@ -610,15 +1057,15 @@ func _sell_local_collectible(item: String) -> void:
 
 
 func _wardrobe() -> void:
-	_line("OUTFIT COLOUR", 23, UI.ACCENT)
+	_line("✦  RESONATOR DRESSING ROOM & OUTFITS  ✦", 22, UI.GOLD)
 	for i in Game.owned_outfits:
 		_action("%s%s" % [Game.OUTFIT_NAMES[i], "  ·  Equipped" if i == Game.outfit_style else ""], _set_outfit.bind(i), i != Game.outfit_style)
-	_line("HAIR ACCESSORIES", 23, UI.ACCENT)
+	_line("✦  HAIR ACCESSORIES & RELICS  ✦", 18, UI.GOLD)
 	_action("No hairpin%s" % (" · Equipped" if Game.equipped_cosmetic == "" else ""), _equip_reward_cosmetic.bind(""), Game.equipped_cosmetic != "")
 	for id in Game.owned_cosmetics:
 		if Game.COSMETIC_NAMES.has(id):
 			_action("%s%s" % [Game.COSMETIC_NAMES[id], " · Equipped" if Game.equipped_cosmetic == id else " · Equip"], _equip_reward_cosmetic.bind(id), Game.equipped_cosmetic != id)
-	_line("BACKPACKS", 23, UI.ACCENT)
+	_line("✦  FIELD BACKPACKS & STORAGE EXPANSIONS  ✦", 18, UI.GOLD)
 	_line("Equipping a backpack increases inventory capacity. Buy backpacks in the home shop.")
 	for i in Game.owned_backpacks:
 		var equipped: bool = i == Game.equipped_backpack
@@ -649,30 +1096,34 @@ func _buy_potion() -> void:
 
 
 func _profile() -> void:
-	_line("ACCOUNT", 23, UI.ACCENT)
+	_line("✦  ROVER PASSPORT & ROSTER PROFILE  ✦", 22, UI.GOLD)
 	var auth := Game.auth_manager()
 	if auth != null and bool(auth.call("is_signed_in")):
 		var dname := str(auth.call("current_display_name"))
 		var prov := str(auth.call("provider_label"))
 		var email := str(auth.call("current_email"))
 		var uid := str(auth.call("current_uid"))
-		_line("Signed in as: %s (%s)" % [dname, prov])
+		_line("Rover: %s  ·  Platform: %s" % [dname, prov], 17, UI.CYAN)
 		if email != "":
-			_line("Email: %s" % email, 15)
-		_line("Account ID: %s · Isolated save folder active" % uid, 14)
+			_line("Linked Email: %s" % email, 14)
+		_line("UID: %s · Cloud Save Sync Active" % uid, 13, Color(0.75, 0.78, 0.90))
 		if bool(auth.call("is_guest")):
-			_action("Upgrade Guest / Link an Account", _switch_account)
+			_action("✦  Upgrade Guest / Link Account", _switch_account)
 		else:
-			_action("Switch Account", _switch_account)
+			_action("✦  Switch Active Account", _switch_account)
 		_action("Sign Out", _sign_out_account)
 	else:
-		_line("No account signed in.")
-		_action("Sign In / Create Account", _switch_account)
-	_line("THE TRAVELLER", 26, UI.ACCENT)
-	_line("Active character: %s  ·  Level %d" % [Game.character()["name"], Game.character_levels[Game.party_index]])
-	_line("This expedition: %d sigils  ·  %d slimes  ·  %d waypoints" % [Game.sigils_collected, Game.slimes_defeated, Game.waypoints_activated])
-	_line("Offline collection: %d wishes  ·  %d different treasures" % [Game.wish_count, Game.collectibles.size()])
-	_line("Ane, starlight, levels, potions and treasures are saved per account on this device. Story objectives and waypoints are saved per account.")
+		_line("Offline Guest Rover Profile Active")
+		_action("✦  Sign In / Link Account", _switch_account)
+
+	_line("✦  EXPEDITION METRICS & WORLD EXPLORATION  ✦", 18, UI.GOLD)
+	var cur_char := Game.character()
+	_line("Active Resonator: %s  ·  Ascension Lv. %d / 10  ·  %s" % [cur_char["name"], Game.character_levels[Game.party_index], cur_char["element"]], 15, UI.element_color(str(cur_char["element"])))
+	_line("★ Star Sigils Recovered:  %d / %d" % [Game.sigils_collected, Game.TOTAL_SIGILS])
+	_line("⚔ Abyssal Slimes Purged:  %d" % Game.slimes_defeated)
+	_line("✦ Teleport Waypoints Awakened:  %d" % Game.waypoints_activated)
+	_line("✧ Celestial Convenes Made:  %d  ·  Treasures Discovered: %d / %d" % [Game.wish_count, Game.collectibles.size(), Game.WISH_ITEMS.size()])
+	_line("All balances, starlight, levels, and realm achievements are saved automatically.")
 
 
 func _switch_account() -> void:
@@ -689,16 +1140,116 @@ func _sign_out_account() -> void:
 
 
 func _settings() -> void:
-	_line("GRAPHICS", 23, UI.ACCENT)
+	_line("✦  BETTER-GI TECH & OPTIMIZATION SUITE  ✦", 20, UI.GOLD)
+	_line("Enhanced performance, automation, and graphics features inspired by BetterGI.")
+
+	_line("— Display, Framerate & Upscaling —", 16, UI.CYAN)
+	_line("Target Framerate Cap: %s" % ("Uncapped" if Game.bettergi_fps_cap == 0 else ("%d FPS" % Game.bettergi_fps_cap)), 14)
+	var fps_options := [30, 60, 120, 144, 240, 0]
+	var fps_row := HFlowContainer.new()
+	fps_row.add_theme_constant_override("h_separation", 6)
+	fps_row.add_theme_constant_override("v_separation", 6)
+	_body.add_child(fps_row)
+	for cap in fps_options:
+		var fb := Button.new()
+		fb.text = "%d FPS" % cap if cap > 0 else "Uncapped"
+		fb.custom_minimum_size = Vector2(80, 32)
+		UI.button(fb, Game.bettergi_fps_cap == cap)
+		fb.pressed.connect(func():
+			Game.set_bettergi_fps_cap(cap)
+			_refresh()
+		)
+		fps_row.add_child(fb)
+
+	_line("3D Resolution Scaling (FSR 1.0 Super Resolution): %d%%" % int(Game.bettergi_fsr_scale * 100.0), 14)
+	var fsr_options := [0.5, 0.75, 1.0, 1.25, 1.5]
+	var fsr_row := HFlowContainer.new()
+	fsr_row.add_theme_constant_override("h_separation", 6)
+	fsr_row.add_theme_constant_override("v_separation", 6)
+	_body.add_child(fsr_row)
+	for sc in fsr_options:
+		var sb := Button.new()
+		sb.text = "%d%% %s" % [int(sc * 100.0), "(FSR)" if sc != 1.0 else "(Native)"]
+		sb.custom_minimum_size = Vector2(96, 32)
+		UI.button(sb, is_equal_approx(Game.bettergi_fsr_scale, sc))
+		sb.pressed.connect(func():
+			Game.set_bettergi_fsr_scale(sc)
+			_refresh()
+		)
+		fsr_row.add_child(sb)
+
+	_action("HDR-to-SDR Color Grading (Linear-to-sRGB): %s" % ("Enabled" if Game.bettergi_hdr_sdr_tonemap else "Disabled"), func():
+		Game.set_bettergi_hdr_sdr_tonemap(not Game.bettergi_hdr_sdr_tonemap)
+		_refresh()
+	)
+	_action("Real-Time Hardware Diagnostics Overlay: %s" % ("Visible" if Game.bettergi_metric_overlay else "Hidden"), func():
+		Game.set_bettergi_metric_overlay(not Game.bettergi_metric_overlay)
+		_refresh()
+	)
+
+	_line("— Automation & Control Macros —", 16, UI.CYAN)
+	_action("Auto-Pick Loot & Vacuum (Continuous F): %s" % ("Active" if Game.bettergi_auto_pick else "Inactive"), func():
+		Game.set_bettergi_auto_pick(not Game.bettergi_auto_pick)
+		_refresh()
+	)
+	_action("Auto-Dialogue & Story Fast-Forward: %s" % ("Active" if Game.bettergi_auto_dialogue else "Inactive"), func():
+		Game.set_bettergi_auto_dialogue(not Game.bettergi_auto_dialogue)
+		_refresh()
+	)
+	_action("Streamer Privacy Mode (Hide UID / Watermark): %s" % ("Active" if Game.bettergi_streamer_uid_cover else "Inactive"), func():
+		Game.set_bettergi_streamer_uid_cover(not Game.bettergi_streamer_uid_cover)
+		_refresh()
+	)
+	_action("360° Panoramic Spin Assist Macro [Key T]: %s" % ("Active" if Game.bettergi_spin_assist else "Inactive"), func():
+		Game.set_bettergi_spin_assist(not Game.bettergi_spin_assist)
+		_refresh()
+	)
+
+	_line("— Global Illumination & Anti-Aliasing —", 16, UI.CYAN)
+	var gi_names := ["Off", "SDFGI", "VoxelGI", "Lightmap"]
+	_line("Global Illumination: %s" % gi_names[clampi(Game.current_gi_mode, 0, gi_names.size() - 1)], 14)
+	var gi_row := HFlowContainer.new()
+	gi_row.add_theme_constant_override("h_separation", 6)
+	gi_row.add_theme_constant_override("v_separation", 6)
+	_body.add_child(gi_row)
+	for i in range(gi_names.size()):
+		var gb := Button.new()
+		gb.text = gi_names[i]
+		gb.custom_minimum_size = Vector2(88, 32)
+		UI.button(gb, Game.current_gi_mode == i)
+		gb.pressed.connect(func():
+			Game.set_gi_mode(i)
+			_refresh()
+		)
+		gi_row.add_child(gb)
+
+	var aa_names := ["Disabled", "FXAA", "TAA", "MSAA 2x", "MSAA 4x", "MSAA 8x"]
+	_line("Anti-Aliasing: %s" % aa_names[clampi(Game.current_aa_mode, 0, aa_names.size() - 1)], 14)
+	var aa_row := HFlowContainer.new()
+	aa_row.add_theme_constant_override("h_separation", 6)
+	aa_row.add_theme_constant_override("v_separation", 6)
+	_body.add_child(aa_row)
+	for j in range(aa_names.size()):
+		var ab := Button.new()
+		ab.text = aa_names[j]
+		ab.custom_minimum_size = Vector2(88, 32)
+		UI.button(ab, Game.current_aa_mode == j)
+		ab.pressed.connect(func():
+			Game.set_aa_mode(j)
+			_refresh()
+		)
+		aa_row.add_child(ab)
+
+	_line("✦  GRAPHICS & RENDERING  ✦", 20, UI.GOLD)
 	_line("Current quality: %s" % Game.quality_name())
 	_action("Change graphics quality", _change_quality)
-	_line("AUDIO", 23, UI.ACCENT)
+	_line("✦  AUDIO & ACOUSTIC RESONANCE  ✦", 20, UI.GOLD)
 	for bus in ["Master", "Ambience", "SFX"]:
 		var index := AudioServer.get_bus_index(bus)
 		if index >= 0:
 			var value := 0.0 if AudioServer.is_bus_mute(index) else db_to_linear(AudioServer.get_bus_volume_db(index))
 			_slider(bus, value, 0.0, 1.0, _set_bus.bind(bus))
-	_line("CONTROLS", 23, UI.ACCENT)
+	_line("✦  KEY BINDINGS & CONTROLS  ✦", 20, UI.GOLD)
 	_slider("Camera sensitivity", Game.camera_sensitivity, 0.25, 2.0, Game.set_sensitivity)
 	_line("Controller: left stick move · right stick look · A jump · B dodge · X attack · Y skill · shoulders sprint/burst · D-pad up talk, down heavy, right switch, left spell 1 · triggers spells 2–3 · stick clicks spells 4–5 · Start pause · Back journal.")
 	_line("Keyboard: 1–5 cast Wander slots. Select an action below, then press a key. Escape cancels. Touch controls remain available.")
@@ -707,7 +1258,7 @@ func _settings() -> void:
 	for action in Game.REBIND_ACTIONS:
 		_action("%s   ·   %s" % [action.replace("_", " ").capitalize(), OS.get_keycode_string(Game.key_for_action(action))], _begin_binding.bind(action))
 	_action("Restore default keys", _reset_bindings)
-	_line("NPC CONVERSATIONS", 23, UI.ACCENT)
+	_line("✦  NPC RESONANCE & CONVERSATIONS  ✦", 20, UI.GOLD)
 	_line("Voice key status: %s" % NpcAI.key_source_label(), 15)
 	var key_row := HBoxContainer.new()
 	key_row.add_theme_constant_override("separation", 8)
@@ -913,14 +1464,14 @@ func _dialogue() -> void:
 
 
 func _epilogue() -> void:
-	_line("THE LAST STAR", 30, UI.ACCENT)
+	_line("✦  THE LAST STAR  ·  EPILOGUE  ✦", 26, UI.GOLD)
 	if not bool(Game.guard_story.get("homecoming_done", false)):
 		_line("The promise has not yet been carried home.")
 		return
-	_line("When the world lost its light, one star remembered. It was never meant to shine alone.", 20)
+	_line("When the world lost its light, one star remembered. It was never meant to shine alone.", 18)
 	_line(Game.story_ending())
-	_action("▶ Play Grand Finale Cutscene · Renewal of Elaris", _play_grand_finale_cutscene)
-	_line("THE PROMISE CONTINUES", 22, UI.ACCENT)
+	_action("▶  Play Grand Finale Cutscene · Renewal of Elaris", _play_grand_finale_cutscene)
+	_line("✦  THE JOURNEY CONTINUES  ✦", 20, UI.GOLD)
 	_line("Elaris is still yours to explore. Your companions, unfinished quests and cleared Hollows remain available.")
 	_action("Return to the journey", close_menu)
 
@@ -1313,7 +1864,7 @@ func _complete_guard(quest: String) -> void:
 
 
 func _story() -> void:
-	_line("THE VALLEY REMEMBERS", 25, UI.ACCENT)
+	_line("✦  THE WORLD CHRONICLE & LORE  ✦", 22, UI.GOLD)
 	_line("The valley's scattered stars have fallen quiet. Sora and her companions travel between the waypoints to bring their light home.")
 	_line("✦  Recover twelve sigils and discover the landmarks of the valley.")
 	_line("Long ago, the First Silence nearly extinguished Elaris. Seven Seals guard the world, but Hollows have begun to open and memories of the past are scattered.")
@@ -1322,11 +1873,33 @@ func _story() -> void:
 	if bool(Game.guard_story.get("keeper_defeated", false)):
 		_line(Game.story_ending())
 		if bool(Game.guard_story.get("homecoming_done", false)): _action("Read the completed epilogue", _select.bind("Epilogue"))
-	_line("CHRONICLE CUTSCENES", 18, UI.ACCENT)
+
+	_line("✦  GEMINI CHRONICLE RECONSTRUCTION  ✦", 18, UI.GOLD)
+	_line("Synthesize discovered memory fragments and world milestones into the illuminated Saga of Elaris using Gemini AI.")
+	var key_status := NpcAI.key_source_label()
+	_line("Chronicler engine: %s" % key_status, 14, UI.CYAN)
+	_action("✦  Reconstruct Realm Story with Gemini  ✦", _trigger_story_reconstruction, _npc_ai != null and not _npc_ai.is_busy())
+	if _story_reconstruction_status != "":
+		_line(_story_reconstruction_status, 14, UI.ACCENT)
+	if _reconstructed_story_text != "":
+		var s_panel := PanelContainer.new()
+		s_panel.add_theme_stylebox_override("panel", UI.panel(14.0, 0.94))
+		_body.add_child(s_panel)
+		var s_box := VBoxContainer.new()
+		s_box.add_theme_constant_override("separation", 8)
+		s_panel.add_child(s_box)
+		var s_lbl := Label.new()
+		s_lbl.text = _reconstructed_story_text
+		s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		s_lbl.add_theme_font_size_override("font_size", 14)
+		s_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+		s_box.add_child(s_lbl)
+
+	_line("✦  CINEMATIC MEMORIES & CUTSCENES  ✦", 18, UI.GOLD)
 	_line("Relive the pivotal narrative milestones across Acts I–V:")
 	_build_cutscenes_chronicle()
 	if Game.wander != null:
-		_line("WANDER RESEARCH", 18, UI.ACCENT)
+		_line("✦  WANDER RESONANCE RESEARCH  ✦", 18, UI.GOLD)
 		if not bool(Game.guard_story.get("seal_done", false)):
 			_line("Complete Ilyra's A Light Remembered quest to unlock spell research.")
 		else:
@@ -1619,14 +2192,14 @@ func _set_ilyra_following(following: bool) -> void:
 
 func _companions() -> void:
 	var active := Game.active_companions()
-	_line("TRAVELLING COMPANIONS (%d / %d active)" % [active.size(), Game.MAX_ACTIVE_COMPANIONS], 21, UI.ACCENT)
+	_line("✦  RESONANCE COMPANIONS & BONDS  ✦", 22, UI.GOLD)
 	if active.is_empty():
 		_line("No companions travelling right now. Unlock companions through their quests and bring up to 2 into the field for Gifts and Pair Synergies.", 15)
 	else:
 		var names: Array[String] = []
 		for aid in active:
 			names.append(str(Game.COMPANIONS.info(aid).get("name", aid)))
-		_line("Active party: %s" % " + ".join(names), 16, UI.ACCENT)
+		_line("Active resonance pair: %s" % " + ".join(names), 16, UI.CYAN)
 		var syns := Game.active_companion_synergies()
 		if not syns.is_empty():
 			for syn in syns:
@@ -1634,7 +2207,7 @@ func _companions() -> void:
 		elif active.size() == 2:
 			_line("Pair Bonus: +15% Gift potency from travelling together.", 15, Color(0.75, 0.88, 1.0))
 
-	_line("COMPANION ROSTER (9)", 21, UI.ACCENT)
+	_line("✦  COMPANION ARCHIVE & RESONANCE ROSTER (9)  ✦", 20, UI.GOLD)
 	for cid in Game.COMPANIONS.ORDER:
 		var meta: Dictionary = Game.COMPANIONS.info(cid)
 		var unlocked := Game.companion_unlocked(cid)
@@ -1667,6 +2240,17 @@ func _companions() -> void:
 				for ckey in chs:
 					_action("%s · %s" % [str(meta["name"]), str(chs[ckey])], _complete_companion_quest.bind(cid, str(ckey)))
 		_action("Talk to %s" % str(meta["name"]), _open_companion_dialogue.bind(cid))
+
+	_line("✦  THE SEVEN SEALS EXPANSION COMPANIONS (6)  ✦", 20, UI.GOLD)
+	for comp in Game.SEVEN_SEALS.EXPANSION_COMPANIONS:
+		var c_name: String = str(comp["name"])
+		var c_title: String = str(comp["title"])
+		var c_elem: String = str(comp["element"])
+		var c_weapon: String = str(comp["weapon"])
+		var c_role: String = str(comp["role"])
+		var c_desc: String = str(comp["desc"])
+		_line("%s — %s (%s · %s · %s)" % [c_name, c_title, c_elem, c_weapon.capitalize(), c_role], 16, UI.CYAN)
+		_line("%s | Skill: %s · Liberation: %s" % [c_desc, str(comp["skill"]), str(comp["burst"])], 13, Color(0.85, 0.9, 0.98))
 
 
 func _toggle_companion_follow(id: String, following: bool) -> void:
@@ -1947,5 +2531,29 @@ func _clear_local_gemini_key() -> void:
 	NpcAI.clear_local_api_key()
 	_status = "Local NPC voice key cleared."
 	_refresh()
+
+
+func _trigger_story_reconstruction() -> void:
+	if _npc_ai == null:
+		return
+	_story_reconstruction_status = "✦ Chronicler is synthesizing memory fragments and world chronicles..."
+	_refresh()
+	var ctx: Dictionary = {
+		"memory_count": Game.story_memory_count(),
+		"sigils": Game.sigils_collected,
+		"total_sigils": Game.TOTAL_SIGILS,
+		"slimes": Game.slimes_defeated,
+		"waypoints": Game.waypoints_activated,
+		"memories_summary": "Accounts of Ashvale patrol, Memory Vault shields, Suncrest dragon, drowned bells of Tidefall, and the Last Seal",
+		"recent_events": Game.quest_text
+	}
+	_npc_ai.call("reconstruct_story", ctx)
+
+
+func _on_npc_ai_story_reconstructed(story_text: String, used_fallback: bool) -> void:
+	_story_reconstruction_status = "✦ Chronicle reconstructed via offline synthesis." if used_fallback else "✦ Chronicle successfully reconstructed with Gemini!"
+	_reconstructed_story_text = story_text
+	if visible and _tab == "Story":
+		_refresh()
 
 

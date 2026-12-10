@@ -37,7 +37,10 @@ func _ready() -> void:
 
 
 func _build_home_navigation() -> void:
-	start_btn.text = "✦     Play"
+	start_btn.text = "✦  START JOURNEY  ✦"
+	start_btn.custom_minimum_size = Vector2(0, 52)
+	start_btn.add_theme_font_size_override("font_size", 18)
+	UI.button(start_btn, true, true)
 	quality_btn.visible = false
 	var box := start_btn.get_parent() as VBoxContainer
 	var grid := GridContainer.new()
@@ -53,7 +56,7 @@ func _build_home_navigation() -> void:
 		button.text = page
 		button.custom_minimum_size = Vector2(0, 42)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UI.button(button)
+		UI.button(button, false, true)
 		UI.icon(button, page)
 		button.pressed.connect(_open_home_page.bind(page))
 		grid.add_child(button)
@@ -65,15 +68,51 @@ func _build_home_navigation() -> void:
 	_account_label = Label.new()
 	_account_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_account_label.add_theme_font_size_override("font_size", 13)
-	_account_label.add_theme_color_override("font_color", UI.TEXT)
+	_account_label.add_theme_color_override("font_color", UI.GOLD)
 	_account_label.clip_text = true
 	acc_row.add_child(_account_label)
 	_account_btn = Button.new()
 	_account_btn.name = "AccountSwitchButton"
-	_account_btn.custom_minimum_size = Vector2(128, 36)
+	_account_btn.custom_minimum_size = Vector2(136, 36)
 	UI.button(_account_btn, false, true)
 	_account_btn.pressed.connect(_on_account_pressed)
 	acc_row.add_child(_account_btn)
+
+	# Top-Right Server Bar (Genshin / WuWa style)
+	var top_right := HBoxContainer.new()
+	top_right.name = "TopRightMeta"
+	top_right.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	top_right.offset_left = -340
+	top_right.offset_top = 20
+	top_right.offset_right = -24
+	top_right.offset_bottom = 56
+	top_right.alignment = BoxContainer.ALIGNMENT_END
+	top_right.add_theme_constant_override("separation", 12)
+	add_child(top_right)
+
+	var server_badge := Label.new()
+	server_badge.text = "✦ Server: Solaris Prime · Ping: 18ms"
+	server_badge.add_theme_font_size_override("font_size", 12)
+	server_badge.add_theme_color_override("font_color", UI.CYAN)
+	server_badge.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
+	server_badge.add_theme_constant_override("shadow_offset_x", 1)
+	server_badge.add_theme_constant_override("shadow_offset_y", 1)
+	top_right.add_child(server_badge)
+
+	# Bottom-Right Version & Engine Info
+	var bottom_right := Label.new()
+	bottom_right.name = "VersionLabel"
+	bottom_right.text = "✦ LastStar v1.2.0 · Open World Action RPG"
+	bottom_right.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	bottom_right.offset_left = -340
+	bottom_right.offset_top = -42
+	bottom_right.offset_right = -24
+	bottom_right.offset_bottom = -16
+	bottom_right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	bottom_right.add_theme_font_size_override("font_size", 11)
+	bottom_right.add_theme_color_override("font_color", Color(0.75, 0.80, 0.92, 0.75))
+	add_child(bottom_right)
+
 	_home_menu = AdventureMenu.new()
 	_home_menu.set("home_mode", true)
 	add_child(_home_menu)
@@ -130,18 +169,15 @@ func _style_menu() -> void:
 	get_node("LeftPanel/Panel/VBox/Blurb").visible = false
 	get_node("LeftPanel/Panel/VBox/Footer").visible = false
 	get_node("LeftPanel/Panel/VBox/Spacer").visible = false
-	panel.add_theme_stylebox_override("panel", UI.panel(30.0, 0.88))
-	var title_label := get_node("LeftPanel/Panel/VBox/Title") as Label
-	UI.title(title_label, 48)
-	var tagline := get_node("LeftPanel/Panel/VBox/Tagline") as Label
-	tagline.add_theme_color_override("font_color", UI.TEXT_DIM)
-	var party_label := get_node("LeftPanel/Panel/VBox/PartyLabel") as Label
-	party_label.add_theme_color_override("font_color", UI.ACCENT)
-	UI.button(start_btn, true)
+	panel.add_theme_stylebox_override("panel", UI.panel(20.0, 0.92))
+	start_btn.text = "✦  START JOURNEY  ✦"
+	start_btn.custom_minimum_size = Vector2(0, 48)
+	start_btn.add_theme_font_size_override("font_size", 16)
+	UI.button(start_btn, true, true)
 	UI.icon(start_btn, "Play")
 	UI.icon(quit_btn, "Return")
-	UI.button(quality_btn)
-	UI.button(quit_btn)
+	UI.button(quality_btn, false, true)
+	UI.button(quit_btn, false, true)
 
 
 func _cycle_quality() -> void:
@@ -156,21 +192,53 @@ func _update_quality_label() -> void:
 func _fill_party() -> void:
 	for i in range(Game.PARTY.size()):
 		var data: Dictionary = Game.PARTY[i]
+		var c_name: String = str(data.get("name", "Hero"))
+		var c_elem: String = str(data.get("element", "Anemo"))
+		var elem_col: Color = UI.element_color(c_elem)
+
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(76, 96)
+		var c_style := StyleBoxFlat.new()
+		c_style.bg_color = Color(0.06, 0.08, 0.14, 0.85)
+		c_style.border_width_left = 1
+		c_style.border_width_top = 1
+		c_style.border_width_right = 1
+		c_style.border_width_bottom = 1
+		c_style.border_color = UI.EDGE
+		c_style.corner_radius_top_left = 8
+		c_style.corner_radius_top_right = 8
+		c_style.corner_radius_bottom_left = 8
+		c_style.corner_radius_bottom_right = 8
+		card.add_theme_stylebox_override("panel", c_style)
+		party_row.add_child(card)
+
 		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 2)
-		var element := Label.new()
-		element.text = str(data["element"])
-		element.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		element.add_theme_font_size_override("font_size", 12)
-		element.add_theme_color_override("font_color", UI.ACCENT)
-		v.add_child(element)
+		v.alignment = BoxContainer.ALIGNMENT_CENTER
+		v.add_theme_constant_override("separation", 3)
+		card.add_child(v)
+
+		var port := TextureRect.new()
+		port.custom_minimum_size = Vector2(44, 44)
+		port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		port.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		if UI.ICONS.has(c_name):
+			port.texture = UI.ICONS[c_name]
+		v.add_child(port)
+
 		var name_label := Label.new()
-		name_label.text = str(data["name"])
+		name_label.text = c_name
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_label.add_theme_font_size_override("font_size", 15)
-		name_label.add_theme_color_override("font_color", UI.TEXT)
+		name_label.add_theme_font_size_override("font_size", 12)
+		name_label.add_theme_color_override("font_color", Color(1.0, 0.98, 0.94))
 		v.add_child(name_label)
-		party_row.add_child(v)
+
+		var element := Label.new()
+		element.text = c_elem
+		element.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		element.add_theme_font_size_override("font_size", 11)
+		element.add_theme_color_override("font_color", elem_col)
+		v.add_child(element)
 
 
 func _on_start() -> void:

@@ -114,6 +114,7 @@ func _ready() -> void:
 	_restore_drops()
 	_spawn_enemies()
 	_build_entity_culler()
+	_setup_optimization_suite()
 	_add_audio()
 	Game.quest_changed.emit(Game.quest_text)
 	apply_quality()
@@ -125,6 +126,8 @@ func _ready() -> void:
 	_built = true
 	_ensure_camera.call_deferred()
 	_watch_render()
+	if bool(Game.guard_story.get("crimson_sky", false)):
+		apply_crimson_sky(true)
 	if not bool(Game.guard_story.get("cutscene_awakening_seen", false)) and Game.should_play_cutscene_automatically():
 		Game.play_cutscene.call_deferred("awakening")
 
@@ -368,6 +371,33 @@ func _set_3d_scale(scale: float) -> void:
 
 func _env_msaa(mode: RenderingServer.ViewportMSAA) -> void:
 	RenderingServer.viewport_set_msaa_3d(get_viewport().get_viewport_rid(), mode)
+
+
+func apply_crimson_sky(active: bool = true) -> void:
+	if environment == null or environment.environment == null or environment.environment.sky == null:
+		return
+	var sky_mat := environment.environment.sky.sky_material as ShaderMaterial
+	if sky_mat != null:
+		if active:
+			sky_mat.set_shader_parameter("zenith_color", Color(0.32, 0.04, 0.08))
+			sky_mat.set_shader_parameter("horizon_color", Color(0.88, 0.18, 0.12))
+			sky_mat.set_shader_parameter("glow_strength", 0.90)
+			sky_mat.set_shader_parameter("cloud_color", Color(0.65, 0.15, 0.15))
+			sky_mat.set_shader_parameter("cloud_shadow_color", Color(0.25, 0.05, 0.08))
+			if sun != null:
+				sun.light_color = Color(1.0, 0.35, 0.22)
+				sun.light_energy = 1.4
+			environment.environment.ambient_light_color = Color(0.55, 0.18, 0.20)
+		else:
+			sky_mat.set_shader_parameter("zenith_color", Color(0.10, 0.28, 0.68))
+			sky_mat.set_shader_parameter("horizon_color", Color(0.86, 0.93, 1.0))
+			sky_mat.set_shader_parameter("glow_strength", 0.45)
+			sky_mat.set_shader_parameter("cloud_color", Color(1.0, 1.0, 1.0))
+			sky_mat.set_shader_parameter("cloud_shadow_color", Color(0.74, 0.80, 0.90))
+			if sun != null:
+				sun.light_color = Color(1.0, 0.95, 0.86)
+				sun.light_energy = 1.35
+			environment.environment.ambient_light_color = Color(0.57, 0.66, 0.82)
 
 
 func _setup_environment() -> void:
@@ -849,6 +879,10 @@ func _build_spawn_glade() -> void:
 	disc.mesh = cylinder
 	disc.material_override = glow
 	disc.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	disc.visibility_range_end = 220.0
+	disc.visibility_range_end_margin = 20.0
+	disc.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	altar.add_child(disc)
 
 	var stone := MeshInstance3D.new()
@@ -858,9 +892,15 @@ func _build_spawn_glade() -> void:
 	var sm := BATCHER.shared_standard_material("glade_stone", Color(0.44, 0.45, 0.49), 0.85, 0.0)
 	stone.material_override = sm
 	stone.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	stone.visibility_range_end = 220.0
+	stone.visibility_range_end_margin = 20.0
+	stone.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	stone.position.y = 0.75
 	stone.rotation_degrees = Vector3(0, 25, 0)
 	altar.add_child(stone)
+
+	if Game.opt_suite != null:
+		Game.opt_suite.call("register_box_occluder", altar, Vector3(0.0, 1.0, 0.0), Vector3(5.0, 2.0, 5.0))
 
 	var altar_body := StaticBody3D.new()
 	altar_body.name = "AltarBody"
@@ -901,6 +941,9 @@ func _build_spawn_glade() -> void:
 		pillar.mesh = mesh
 		pillar.material_override = sm
 		pillar.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		pillar.visibility_range_end = 220.0
+		pillar.visibility_range_end_margin = 20.0
+		pillar.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		pillar.add_to_group("block_entity")
 		pillar.position = center + Vector3(cos(a) * 11.0, -0.4, sin(a) * 11.0)
 		pillar.rotation_degrees = Vector3(0, rad_to_deg(a) + 8.0, _rng.randf_range(-5.0, 5.0))
@@ -1013,6 +1056,9 @@ func _scatter_landmarks() -> void:
 			pillar.mesh = VegMeshes.trunk(8.5, 0.72, 0.22, 0.05 * side, 7)
 			pillar.material_override = stone_mat
 			pillar.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			pillar.visibility_range_end = 260.0
+			pillar.visibility_range_end_margin = 25.0
+			pillar.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			pillar.position = Vector3(2.6 * side, 0.0, 0)
 			gate.add_child(pillar)
 			var pcol := CollisionShape3D.new()
@@ -1023,8 +1069,13 @@ func _scatter_landmarks() -> void:
 		lintel.mesh = lintel_box
 		lintel.material_override = stone_mat
 		lintel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		lintel.visibility_range_end = 260.0
+		lintel.visibility_range_end_margin = 25.0
+		lintel.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		lintel.position.y = 8.4
 		gate.add_child(lintel)
+		if Game.opt_suite != null:
+			Game.opt_suite.call("register_box_occluder", gate, Vector3(0.0, 4.5, 0.0), Vector3(6.5, 9.0, 2.0))
 		var lcol := CollisionShape3D.new()
 		lcol.shape = gate_lintel_shape
 		lcol.position.y = 8.4
@@ -1077,7 +1128,9 @@ func _scatter_landmarks() -> void:
 			crystal.material_override = cmat
 			crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			crystal.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-			crystal.visibility_range_end = 220.0
+			crystal.visibility_range_end = 180.0
+			crystal.visibility_range_end_margin = 15.0
+			crystal.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			var cpos := Vector3(_rng.randf_range(-1.2, 1.2), h * 0.5, _rng.randf_range(-1.2, 1.2))
 			var crot := Vector3(_rng.randf_range(-18, 18), _rng.randf() * 360, _rng.randf_range(-18, 18))
 			crystal.position = cpos
@@ -1149,6 +1202,9 @@ func _scatter_landmarks() -> void:
 			log_mesh.mesh = log_cyl
 			log_mesh.material_override = wood
 			log_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			log_mesh.visibility_range_end = 140.0
+			log_mesh.visibility_range_end_margin = 15.0
+			log_mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			var aa := TAU * float(k) / 3.0
 			log_mesh.position = Vector3(cos(aa) * 0.5, 0.2, sin(aa) * 0.5)
 			log_mesh.rotation_degrees = Vector3(74, rad_to_deg(aa), 0)
@@ -1159,6 +1215,9 @@ func _scatter_landmarks() -> void:
 		fire.position.y = 0.4
 		fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fire.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		fire.visibility_range_end = 140.0
+		fire.visibility_range_end_margin = 15.0
+		fire.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		camp.add_child(fire)
 		if not fire_tween_started:
 			fire_tween_started = true
@@ -1172,6 +1231,9 @@ func _scatter_landmarks() -> void:
 				post.mesh = post_mesh
 				post.material_override = wood
 				post.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+				post.visibility_range_end = 180.0
+				post.visibility_range_end_margin = 15.0
+				post.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				post.position = Vector3(1.7 * side, 1.3, 1.7 * front)
 				camp.add_child(post)
 				var pcol := CollisionShape3D.new()
@@ -1182,8 +1244,13 @@ func _scatter_landmarks() -> void:
 		roof.mesh = roof_mesh
 		roof.material_override = wood
 		roof.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		roof.visibility_range_end = 220.0
+		roof.visibility_range_end_margin = 20.0
+		roof.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		roof.position.y = 2.7
 		camp.add_child(roof)
+		if Game.opt_suite != null:
+			Game.opt_suite.call("register_box_occluder", camp, Vector3(0.0, 1.8, 0.0), Vector3(4.5, 3.6, 4.5))
 		var rcol := CollisionShape3D.new()
 		rcol.shape = roof_shape
 		rcol.position.y = 2.7
@@ -1392,6 +1459,16 @@ func _build_entity_culler() -> void:
 	for group_name in ["enemy", "sigil", "waypoint", "block_entity"]:
 		culler.call("register_group", group_name)
 	_culler = culler
+
+
+func _setup_optimization_suite() -> void:
+	if Game.opt_suite != null:
+		var settlements := get_node_or_null("Settlements")
+		if settlements != null:
+			Game.opt_suite.call("generate_settlement_occluders", settlements)
+		if environment != null and environment.environment != null:
+			Game.opt_suite.call("set_global_illumination_mode", environment.environment, Game.current_gi_mode)
+		Game.opt_suite.call("enforce_light_budget", self)
 
 
 func _spawn_settlements() -> void:

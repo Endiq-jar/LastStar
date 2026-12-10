@@ -76,7 +76,8 @@ func _sync_following() -> void:
 	if _label != null:
 		var meta: Dictionary = CATALOG.info(companion_id)
 		var bond := Game.companion_bond(companion_id)
-		_label.text = "%s · Bond %d\n%s" % [str(meta.get("name", companion_id)), bond, str(meta.get("title", "Companion"))]
+		_label.text = "✦  %s · Resonance %d  ✦\n%s" % [str(meta.get("name", companion_id)), bond, str(meta.get("title", "Companion"))]
+		_label.modulate = Color(0.4, 0.9, 1.0)
 
 
 func _process(delta: float) -> void:

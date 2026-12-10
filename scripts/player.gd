@@ -52,6 +52,7 @@ var element_id: int = 0
 
 var _yaw: float = 0.0
 var _target_yaw: float = 0.0
+var _spin_macro_held: bool = false
 ## Look-down angle. -0.18 rad is roughly 10 degrees: enough to see the ground the
 ## character stands on and to clear the grass, without swinging the camera so high
 ## that she drops to the bottom of the frame. Pitching the pivot further rotates
@@ -139,6 +140,7 @@ func _ready() -> void:
 	Game.character_changed.connect(_on_character_changed)
 	Game.collection_changed.connect(_update_equipment)
 	Game.game_won.connect(_on_game_won)
+	Game.sensor_vision_toggled.connect(_on_sensor_vision_toggled)
 	if not Game.is_mobile():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	await get_tree().process_frame
@@ -440,8 +442,50 @@ func _update_equipment() -> void:
 		pack.visible = Game.equipped_backpack > 0
 
 
+func _on_sensor_vision_toggled(active: bool) -> void:
+	if active and is_inside_tree():
+		FX.sensor_pulse(get_parent(), global_position)
+
+
 func _on_character_changed(_index: int) -> void:
 	_apply_rig_colors()
+	_trigger_intro_skill()
+
+
+func _trigger_intro_skill() -> void:
+	var c: Dictionary = Game.character()
+	var elem_id: int = int(c.get("element_id", 0))
+	var elem_name: String = str(c.get("element", "Anemo"))
+	var elem_col: Color = c.get("color", Color(0.3, 0.9, 0.7))
+
+	FX.ring_burst(get_parent(), global_position + Vector3(0, 0.5, 0), elem_col, 4.2)
+	FX.sparkle(get_parent(), global_position + Vector3(0, 1.0, 0), elem_col, 2.5)
+
+	if rig != null:
+		var tw_rig := create_tween()
+		tw_rig.tween_property(rig, "scale", Vector3(1.15, 0.85, 1.15), 0.08)
+		tw_rig.tween_property(rig, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	var intro_names := {
+		0: "Tempest Sweep",
+		1: "Ignition Burst",
+		2: "Lightning Step"
+	}
+	var skill_title: String = intro_names.get(elem_id, "Concerto Burst")
+	Game.toast.emit("✦ INTRO SKILL: %s (%s) ✦" % [skill_title, elem_name])
+	_play_sfx("play_switch")
+
+	for enemy in get_tree().get_nodes_in_group("enemy"):
+		if enemy is Node3D and is_instance_valid(enemy):
+			var d := global_position.distance_to(enemy.global_position)
+			if d < 6.5 and enemy.has_method("take_hit"):
+				var dir := (enemy.global_position - global_position).normalized()
+				if elem_id == 0:
+					dir = -dir * 0.4
+				var pwr := 38.0 * Game.attack_power() / 20.0
+				if enemy.has_method("take_stagger"):
+					enemy.call("take_stagger", 25.0)
+				enemy.call("take_hit", pwr, elem_id, dir)
 
 
 func _snap_to_ground(at: Vector3) -> void:
@@ -548,6 +592,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_target_pitch -= event.relative.y * MOUSE_SENS * Game.camera_sensitivity
 		_target_pitch = clampf(_target_pitch, -1.15, 0.62)
 
+	if event is InputEventKey and event.keycode == KEY_T and not event.echo:
+		if Game.bettergi_spin_assist:
+			_spin_macro_held = event.pressed
+
 	if event.is_action_pressed("party_next"):
 		Game.next_character()
 	if _is_world_attack_input(event):
@@ -618,6 +666,8 @@ func _physics_process(delta: float) -> void:
 		if look.length() > 0.2:
 			_target_yaw -= look.x * 2.3 * Game.camera_sensitivity * delta
 			_target_pitch = clampf(_target_pitch - look.y * 2.3 * Game.camera_sensitivity * delta, -1.15, 0.62)
+	if _spin_macro_held and Game.bettergi_spin_assist:
+		_target_yaw += 18.0 * delta
 	_dodge_time = maxf(0.0, _dodge_time - delta)
 	_dodge_cooldown = maxf(0.0, _dodge_cooldown - delta)
 	_parry_time = maxf(0.0, _parry_time - delta)
@@ -1029,6 +1079,15 @@ func _do_attack(heavy: bool = false, charge_time: float = 0.0) -> void:
 			# Only on a real hit, so the sound is information rather than noise.
 			_play_sfx("play_hit")
 			var hit_power := power
+			# Echo Crit Rate & Sonata bonus check
+			if randf() < Game.get_echo_crit_rate():
+				hit_power *= 1.6
+				Game.toast.emit("✦ CRITICAL HIT! ✦")
+			var sonatas := Game.get_active_sonatas()
+			if heavy and int(sonatas.get("Sierra Gale", 0)) >= 5:
+				hit_power *= 1.35
+			elif not heavy and int(sonatas.get("Void Thunder", 0)) >= 5:
+				hit_power *= 1.35
 			if heavy and ((foe.has_method("is_staggered") and bool(foe.call("is_staggered"))) or bool(foe.get("_staggered"))):
 				hit_power *= 1.45
 				hit_finisher = true
@@ -1077,7 +1136,25 @@ func _do_burst() -> void:
 		return
 	var pos := global_position + Vector3(0, 1.0, 0)
 	FX.ultimate(get_parent(), pos, Game.character()["color"], int(data["element_id"]))
-	burst_used.emit(element_id, pos, float(data["attack"]) * 3.6)
+
+	# Cinematic Burst zoom-punch & Liberation cut-in
+	if _camera != null:
+		var orig_fov := _camera.fov
+		var tw_cam := create_tween()
+		tw_cam.tween_property(_camera, "fov", orig_fov - 14.0, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw_cam.tween_property(_camera, "fov", orig_fov, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	if rig != null:
+		var tw_rig := create_tween()
+		tw_rig.tween_property(rig, "position:y", 0.45, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw_rig.tween_property(rig, "position:y", 0.0, 0.25).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+	var burst_mult := 1.0
+	var sonatas := Game.get_active_sonatas()
+	if int(sonatas.get("Molten Rift", 0)) >= 5:
+		burst_mult += 0.35
+
+	burst_used.emit(element_id, pos, float(data["attack"]) * 3.6 * burst_mult)
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(enemy):
 			continue
@@ -1088,8 +1165,8 @@ func _do_burst() -> void:
 				dir = get_forward()
 			if enemy.has_method("take_stagger"):
 				enemy.take_stagger(40.0)
-			enemy.take_hit(float(data["attack"]) * 3.2 * Game.hollow_resonance, element_id, dir)
-	Game.toast.emit("%s!" % data["burst_name"])
+			enemy.take_hit(float(data["attack"]) * 3.2 * Game.hollow_resonance * burst_mult, element_id, dir)
+	Game.toast.emit("✦ RESONANCE LIBERATION · %s ✦" % data["burst_name"])
 
 
 func _on_spell_cast(id: String, data: Dictionary) -> void:

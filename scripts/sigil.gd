@@ -45,6 +45,10 @@ func _ready() -> void:
 	core_mat.metallic = 0.6
 	core.material_override = core_mat
 	core.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.visibility_range_end = 220.0
+	core.visibility_range_end_margin = 20.0
+	core.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	_mesh.add_child(core)
 
 	# Four orbiting shards make the sigil read from far away.
@@ -61,6 +65,10 @@ func _ready() -> void:
 		shard.mesh = shard_box
 		shard.material_override = sm
 		shard.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shard.visibility_range_end = 90.0
+		shard.visibility_range_end_margin = 15.0
+		shard.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		var a := TAU * float(i) / 4.0
 		shard.position = Vector3(cos(a) * 0.85, 0.0, sin(a) * 0.85)
 		_mesh.add_child(shard)
@@ -77,6 +85,12 @@ func _ready() -> void:
 	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	hm.albedo_color = Color(_color.r, _color.g, _color.b, 0.6)
 	hm.emission_enabled = true
+	halo.material_override = hm
+	halo.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	halo.visibility_range_end = 90.0
+	halo.visibility_range_end_margin = 15.0
+	halo.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	hm.emission = _color
 	hm.emission_energy_multiplier = 2.0
 	hm.cull_mode = BaseMaterial3D.CULL_DISABLED

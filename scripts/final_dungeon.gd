@@ -9,6 +9,7 @@ static var _stone_material: ShaderMaterial
 const TORCH := preload("res://assets/dungeon/torch_lit.gltf.glb")
 const SENTRY := preload("res://scripts/hollow_sentry.gd")
 const BOSS := preload("res://scripts/hollow_warden.gd")
+const CAMPAIGN := preload("res://scripts/seven_seals_campaign.gd")
 const SECTOR_LENGTH := 100.0
 const SECTORS := 10
 const DESCENT_PER_SECTOR := 8.0
@@ -28,6 +29,9 @@ var _renewal_lights: Array[Node3D] = []
 var _exit: Vector3
 var _arena_exit: Vector3
 var _checkpoint: Vector3
+var _collapsing := false
+var _collapse_timer := 50.0
+var _collapse_escape_marker: Label3D
 
 
 func setup(world: Node3D, actor: CharacterBody3D, center: Vector2) -> void:
@@ -37,12 +41,13 @@ func setup(world: Node3D, actor: CharacterBody3D, center: Vector2) -> void:
 	position = entrance
 	add_child(DOOR.instantiate())
 	var label := Label3D.new()
-	label.text = "THE LAST SEAL\nF / Talk · Original 100 Hollows required"
+	label.text = "✦  THE LAST SEAL  ✦\n[F] Enter · 100 Abyssal Hollows Required"
 	label.position.y = 4.5
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.006
 	label.outline_size = 8
+	label.modulate = Color(1.0, 0.88, 0.45)
 	add_child(label)
 	Game.respawned.connect(_on_respawn)
 
@@ -209,11 +214,70 @@ func _keeper_defeated() -> void:
 		Game.starlight += 200
 		Game.save_collection()
 		Game.collection_changed.emit()
-	_spawn_resolution_marker()
-	_spawn_renewal_lights()
-	Game.toast.emit("The Keeper falls. Seven witnesses offer their light. The Keeper's memory awaits your decision.")
 	if Game.should_play_cutscene_automatically() and not bool(Game.guard_story.get("cutscene_keeper_defeat_seen", false)):
 		Game.play_cutscene("keeper_defeat")
+
+	# Keeper's final warning
+	Game.toast.emit("✦ KEEPER: 'Fools... you have severed the anchor! The Seven Seals shatter! Vorath awakens!' ✦")
+	Game.play_audio("play_reaction")
+	_start_collapse_sequence()
+
+
+func _start_collapse_sequence() -> void:
+	_collapsing = true
+	_collapse_timer = 50.0
+	for gate in _gates:
+		if is_instance_valid(gate):
+			gate.queue_free()
+	_gates.clear()
+
+	var alert := OmniLight3D.new()
+	alert.name = "AlertLight"
+	alert.light_color = Color(1.0, 0.15, 0.15)
+	alert.light_energy = 5.0
+	alert.omni_range = 35.0
+	alert.position = Vector3(0, -75.0, -1010)
+	chamber.add_child(alert)
+
+	_collapse_escape_marker = Label3D.new()
+	_collapse_escape_marker.text = "✦ CRITICAL COLLAPSE: SPRINT TO EXIT! ✦\n[50.0s REMAINING]"
+	_collapse_escape_marker.position = Vector3(0, 4.0, -3.0)
+	_collapse_escape_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_collapse_escape_marker.font_size = 40
+	_collapse_escape_marker.pixel_size = 0.005
+	_collapse_escape_marker.outline_size = 8
+	_collapse_escape_marker.modulate = Color(1.0, 0.25, 0.25)
+	chamber.add_child(_collapse_escape_marker)
+
+	Game.toast.emit("✦ CRITICAL COLLAPSE: SPRINT UP THE CORRIDOR TO ESCAPE! ✦")
+
+
+func _physics_process(delta: float) -> void:
+	if not inside or not _collapsing:
+		return
+
+	_collapse_timer -= delta
+	if _collapse_escape_marker != null and is_instance_valid(_collapse_escape_marker):
+		_collapse_escape_marker.text = "✦ CRITICAL COLLAPSE: SPRINT TO EXIT! ✦\n[%.1fs REMAINING]" % maxf(0.0, _collapse_timer)
+
+	if is_instance_valid(player):
+		var p_pos := player.global_position
+		if randf() < 0.2:
+			FX.dust_puff(chamber, p_pos + Vector3(randf_range(-3, 3), 4.0, randf_range(-3, 3)), Color(0.8, 0.3, 0.3, 0.6))
+			FX.sparkle(chamber, p_pos + Vector3(0, 1.0, 0), Color(1.0, 0.3, 0.2), 1.5)
+
+		if p_pos.distance_to(_exit) < 7.0 or _collapse_timer <= 0.0:
+			_execute_dungeon_collapse()
+
+
+func _execute_dungeon_collapse() -> void:
+	_collapsing = false
+	var world := player.get_parent() if is_instance_valid(player) else null
+	_leave()
+	Game.guard_story["dungeon_collapsed"] = true
+	Game.toast.emit("✦ THE LAST SEAL COLLAPSES BEHIND YOU! ✦")
+	if world != null:
+		CAMPAIGN.start_crimson_awakening(world, player)
 
 
 func _spawn_resolution_marker() -> void:
@@ -308,6 +372,10 @@ func _block(parent: Node3D, at: Vector3, size: Vector3, color: Color, angle: flo
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	visual.mesh = mesh
+	visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	visual.visibility_range_end = 180.0
+	visual.visibility_range_end_margin = 15.0
+	visual.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	if is_equal_approx(size.x, 11.5):
 		# Guard gates retain their distinct red visual language.
 		var gate_material := StandardMaterial3D.new()
@@ -326,6 +394,9 @@ func _block(parent: Node3D, at: Vector3, size: Vector3, color: Color, angle: flo
 	box.size = size
 	shape.shape = box
 	body.add_child(shape)
+	parent.add_child(body)
+	if size.length() > 6.0 and Game.opt_suite != null:
+		Game.opt_suite.call("register_box_occluder", body, Vector3.ZERO, size)
 	return body
 
 

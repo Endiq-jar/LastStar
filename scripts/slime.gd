@@ -423,9 +423,39 @@ func _clamp_to_terrain_floor() -> void:
 func _reaction_multiplier(hit_element: int) -> float:
 	if hit_element == element:
 		return 0.55
+	# Anemo (0) + Pyro (1) = Swirl (Pyro)
 	if (hit_element == 0 and element == 1) or (hit_element == 1 and element == 0):
-		return 1.6
-	return 1.25
+		Game.toast.emit("✦ SWIRL · PYRO ✦")
+		Game.play_audio("play_reaction")
+		FX.ring_burst(get_parent(), global_position + Vector3(0, 0.8, 0), Color(1.0, 0.45, 0.15), 3.8)
+		_trigger_reaction_aoe(Color(1.0, 0.45, 0.15), 1, 1.0)
+		return 2.0
+	# Pyro (1) + Electro (2) = Overload
+	if (hit_element == 1 and element == 2) or (hit_element == 2 and element == 1):
+		Game.toast.emit("✦ OVERLOAD ✦")
+		Game.play_audio("play_reaction")
+		FX.ring_burst(get_parent(), global_position + Vector3(0, 0.8, 0), Color(1.0, 0.25, 0.85), 4.8)
+		_trigger_reaction_aoe(Color(1.0, 0.25, 0.85), 1, 1.4)
+		return 2.4
+	# Anemo (0) + Electro (2) = Electro Swirl
+	if (hit_element == 0 and element == 2) or (hit_element == 2 and element == 0):
+		Game.toast.emit("✦ SWIRL · ELECTRO ✦")
+		Game.play_audio("play_reaction")
+		FX.ring_burst(get_parent(), global_position + Vector3(0, 0.8, 0), Color(0.75, 0.45, 1.0), 3.8)
+		_trigger_reaction_aoe(Color(0.75, 0.45, 1.0), 2, 1.0)
+		return 2.0
+	return 1.3
+
+
+func _trigger_reaction_aoe(_col: Color, elem_type: int, blast_mult: float = 1.0) -> void:
+	for foe in get_tree().get_nodes_in_group("enemy"):
+		if foe == self or not is_instance_valid(foe) or not (foe is Node3D):
+			continue
+		var dist: float = global_position.distance_to((foe as Node3D).global_position)
+		if dist <= 5.5:
+			var kb := ((foe as Node3D).global_position - global_position).normalized()
+			if foe.has_method("take_hit"):
+				foe.call("take_hit", 24.0 * blast_mult * Game.attack_power() / 20.0, elem_type, kb * 4.0)
 
 
 func is_staggered() -> bool:
@@ -469,6 +499,7 @@ func _apply_hit(dmg: float, color: Color, dir: Vector3) -> void:
 func _die() -> void:
 	_dead = true
 	Game.register_slime()
+	Game.roll_echo_drop("Slime", element, 1)
 	FX.ring_burst(get_parent(), global_position + Vector3(0, 0.6, 0), ELEMENT_COLORS[element], 3.2)
 	for i in range(8):
 		FX.sparkle(get_parent(), global_position + Vector3(0, 0.7, 0), ELEMENT_COLORS[element], 1.6)

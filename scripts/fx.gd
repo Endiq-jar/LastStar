@@ -76,6 +76,13 @@ static func ring_burst(parent: Node, pos: Vector3, color: Color, radius: float) 
 	b.call("spawn_fx", "ring", pos, Vector3.ZERO, Vector3.ONE * 0.35, Vector3.ONE * (radius / 0.5), Vector3.ZERO, c, 0.46, 0.0, false)
 
 
+static func sensor_pulse(parent: Node, pos: Vector3) -> void:
+	if parent == null:
+		return
+	ring_burst(parent, pos, Color(0.35, 0.85, 1.0, 0.95), 24.0)
+	sparkle(parent, pos + Vector3(0, 1.2, 0), Color(0.4, 0.9, 1.0), 3.0)
+
+
 static func shockwave(parent: Node, pos: Vector3, color: Color) -> void:
 	if parent == null:
 		return

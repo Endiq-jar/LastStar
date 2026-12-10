@@ -163,10 +163,10 @@ func _build_ui() -> void:
 	_scroll.add_child(vbox)
 
 	var title := Label.new()
-	title.text = "Sign in to LastStar"
+	title.text = "✦  ROVER / TRAVELER AUTHENTICATION  ✦"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 23)
-	title.add_theme_color_override("font_color", UI.ACCENT)
+	title.add_theme_font_size_override("font_size", 21)
+	title.add_theme_color_override("font_color", UI.GOLD)
 	vbox.add_child(title)
 
 	var subtitle := Label.new()
@@ -181,7 +181,7 @@ func _build_ui() -> void:
 	_google_btn.name = "GoogleSignInButton"
 	_google_btn.text = "Continue with Google"
 	_google_btn.custom_minimum_size = Vector2(0, 44)
-	UI.button(_google_btn, true)
+	UI.button(_google_btn, true, true)
 	_google_btn.pressed.connect(_on_provider_pressed.bind("google"))
 	_provider_buttons["google"] = _google_btn
 	vbox.add_child(_google_btn)

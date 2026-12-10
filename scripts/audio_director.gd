@@ -12,6 +12,8 @@ var _ui_chime_wav: AudioStreamWAV
 var _switch_wav: AudioStreamWAV
 var _waypoint_wav: AudioStreamWAV
 var _hit_wav: AudioStreamWAV
+var _sensor_wav: AudioStreamWAV
+var _reaction_wav: AudioStreamWAV
 
 
 func _ready() -> void:
@@ -36,6 +38,8 @@ func _ready() -> void:
 	_switch_wav = _chime([660.0, 990.0, 1320.0], 0.26, 0.26)
 	_waypoint_wav = _chime([523.0, 659.0, 784.0, 1046.0], 0.9, 0.32)
 	_hit_wav = _noise_burst(0.08, 0.35)
+	_sensor_wav = _chime([392.0, 523.25, 659.25, 1046.5], 0.65, 0.26)
+	_reaction_wav = _chime([587.33, 739.99, 880.0, 1174.66], 0.42, 0.30)
 
 
 func _bake_ambience_loop() -> AudioStreamWAV:
@@ -101,6 +105,16 @@ func play_waypoint() -> void:
 
 func play_hit() -> void:
 	_sfx.stream = _hit_wav
+	_sfx.play()
+
+
+func play_sensor_ping() -> void:
+	_sfx.stream = _sensor_wav
+	_sfx.play()
+
+
+func play_reaction() -> void:
+	_sfx.stream = _reaction_wav
 	_sfx.play()
 
 

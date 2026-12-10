@@ -69,12 +69,13 @@ func setup(world: Node3D, actor: CharacterBody3D, center: Vector2, which: String
 	var title := str(_optional_entry["name"]) if not _optional_entry.is_empty() else (str(_story_entry.get("name", "")) if not _story_entry.is_empty() else ("SUNCREST ROOST" if dungeon_id == "roost" else ("MEMORY VAULT" if dungeon_id == "vault" else "ASHVALE HOLLOW")))
 	var tier: int = Game.hollow_tier(which)
 	var difficulty := "Tier %d · %d× strength" % [tier, int(Game.hollow_power_multiplier(which))] if tier > 1 else "Challenging"
-	label.text = "%s\nF / Talk to enter · %s" % [title.to_upper(), difficulty]
+	label.text = "✦  %s  ✦\n[F] Enter Domain · %s" % [title.to_upper(), difficulty]
 	label.position = Vector3(0, 4.5, 0)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.006
 	label.outline_size = 8
+	label.modulate = Color(1.0, 0.88, 0.45)
 	label.visibility_range_end = 22.0
 	label.visibility_range_end_margin = 3.0
 	add_child(label)
@@ -174,11 +175,12 @@ func _enter() -> void:
 			column.position = column_points[index]
 			chamber.add_child(column)
 	var exit_label := Label3D.new()
-	exit_label.text = "F / Talk · Leave Hollow"
+	exit_label.text = "[F] Exit Domain"
 	exit_label.position = Vector3(7, 2.2, 8)
 	exit_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	exit_label.font_size = 48
 	exit_label.pixel_size = 0.0025
+	exit_label.modulate = Color(0.4, 0.85, 1.0)
 	chamber.add_child(exit_label)
 	var exit_marker := TORCH.instantiate() as Node3D
 	exit_marker.position = Vector3(7, 1.2, 8)
@@ -358,6 +360,10 @@ func _stone_slab(parent: Node3D, at: Vector3, size: Vector3) -> void:
 	box.size = size
 	mi.mesh = box
 	mi.material_override = _hollow_stone_material()
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	mi.visibility_range_end = 180.0
+	mi.visibility_range_end_margin = 15.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	body.add_child(mi)
 	var collision := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -365,6 +371,8 @@ func _stone_slab(parent: Node3D, at: Vector3, size: Vector3) -> void:
 	collision.shape = shape
 	body.add_child(collision)
 	parent.add_child(body)
+	if size.length() > 6.0 and Game.opt_suite != null:
+		Game.opt_suite.call("register_box_occluder", body, Vector3.ZERO, size)
 
 
 func _box(parent: Node3D, at: Vector3, size: Vector3) -> void:
@@ -486,12 +494,13 @@ func _add_chest() -> void:
 	chest.position = Vector3(0, 0.05, -6)
 	chamber.add_child(chest)
 	var label := Label3D.new()
-	label.text = "F / Talk · Memory fragment" if dungeon_id == "ashvale" else "Dungeon cleared · reward claimed"
+	label.text = "✦  [F] Claim Domain Rewards  ✦"
 	label.position = Vector3(0, 1.6, 0)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.font_size = 36
+	label.font_size = 40
 	label.pixel_size = 0.003
 	label.outline_size = 6
+	label.modulate = Color(1.0, 0.88, 0.45)
 	chest.add_child(label)
 
 

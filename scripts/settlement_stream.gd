@@ -478,6 +478,7 @@ func _part(parent: Node3D, scene: PackedScene, position: Vector3, yaw: float = 0
 	var part := scene.instantiate() as Node3D
 	part.position = position
 	part.rotation.y = yaw
+	_set_mesh_range(part, 0.0, 180.0)
 	parent.add_child(part)
 
 
@@ -495,6 +496,7 @@ func _set_mesh_range(root: Node, start: float, end: float) -> void:
 		visual.visibility_range_begin = start
 		visual.visibility_range_end = end
 		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		visual.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	for child in root.get_children(): _set_mesh_range(child, start, end)
 
 
@@ -503,6 +505,9 @@ func _house(site_index: int, house_slot: int) -> Node3D:
 	house.set_meta("interior_variant", site_index * 3 + house_slot)
 	house.name = "VillageHouse"
 	house.add_to_group("block_entity")
+	house.add_to_group("village_house")
+	if Game.opt_suite != null:
+		Game.opt_suite.call("register_box_occluder", house, Vector3(0.0, 1.8, 0.0), Vector3(4.2, 3.6, 4.2))
 	# The door fills the opening and swings around its left-hand hinge.
 	_part(house, DOOR_WALL, Vector3(-1, 0, -2), PI)
 	_part(house, WINDOW_WALL, Vector3(1, 0, -2), PI)

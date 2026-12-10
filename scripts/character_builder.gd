@@ -61,6 +61,9 @@ static func _add(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, node_n
 	mi.material_override = mat
 	mi.position = pos
 	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	mi.visibility_range_end = 160.0
+	mi.visibility_range_end_margin = 15.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	if node_name != "":
 		mi.name = node_name
 	parent.add_child(mi)
@@ -78,6 +81,9 @@ static func _outlined(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, w
 	shell.material_override = om
 	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shell.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	shell.visibility_range_end = 45.0
+	shell.visibility_range_end_margin = 8.0
+	shell.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	shell.name = "OutlineShell"
 	mi.add_child(shell)
 	return mi

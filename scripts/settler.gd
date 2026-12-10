@@ -104,7 +104,7 @@ func _ready() -> void:
 		visual.visibility_range_end = LOD_END[level]
 		add_child(visual)
 	var label := Label3D.new()
-	label.text = "%s · %s\n%s  |  F / Talk" % [person.get("name", "Resident"), person.get("role", ""), site.get("name", "")]
+	label.text = "✦  %s · %s  ✦\n[F] Talk" % [person.get("name", "Resident"), person.get("role", "")]
 	label.position.y = 2.3
 	label.visibility_range_end = 22.0
 	label.visibility_range_end_margin = 3.0
@@ -112,6 +112,7 @@ func _ready() -> void:
 	label.font_size = 48
 	label.pixel_size = 0.004
 	label.outline_size = 8
+	label.modulate = Color(1.0, 0.95, 0.85)
 	add_child(label)
 	if solid_body:
 		if _npc_capsule == null:

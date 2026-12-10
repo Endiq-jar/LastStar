@@ -102,6 +102,9 @@ func _ready() -> void:
 	base.mesh = _plinth_mesh
 	base.material_override = _stone_mat
 	base.position.y = 0.3
+	base.visibility_range_end = 280.0
+	base.visibility_range_end_margin = 25.0
+	base.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(base)
 
 	# Tapered spire
@@ -109,7 +112,13 @@ func _ready() -> void:
 	spire.mesh = _spire_mesh
 	spire.material_override = _stone_mat
 	spire.position.y = 2.4
+	spire.visibility_range_end = 280.0
+	spire.visibility_range_end_margin = 25.0
+	spire.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(spire)
+
+	if Game.opt_suite != null:
+		Game.opt_suite.call("register_box_occluder", self, Vector3(0.0, 2.5, 0.0), Vector3(2.5, 5.0, 2.5))
 
 	# Floating element crystal
 	_crystal = MeshInstance3D.new()
@@ -117,6 +126,9 @@ func _ready() -> void:
 	_crystal.material_override = _glow_mat
 	_crystal.position.y = 5.0
 	_crystal.visibility_range_end = 150.0
+	_crystal.visibility_range_end_margin = 15.0
+	_crystal.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	_crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_crystal)
 
 	# Folded wings that open on activation.
@@ -129,6 +141,9 @@ func _ready() -> void:
 		wing.mesh = _wing_mesh
 		wing.material_override = _wing_mat
 		wing.visibility_range_end = 120.0
+		wing.visibility_range_end_margin = 15.0
+		wing.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wing.position = Vector3(1.3 * side, 0.0, 0.0)
 		pivot.add_child(wing)
 		_wings.append(pivot)
@@ -139,14 +154,14 @@ func _ready() -> void:
 	# is emissive and unshaded, which is what actually reads as "lit".
 
 	var label := Label3D.new()
-	label.text = statue_name
-	label.font_size = 96
-	label.pixel_size = 0.006
+	label.text = "✦  %s  ✦\n[Teleport Waypoint]" % statue_name
+	label.font_size = 80
+	label.pixel_size = 0.0055
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = false
-	label.outline_size = 16
+	label.outline_size = 14
 	label.position.y = 6.2
-	label.modulate = Color(0.9, 0.97, 1.0, 0.9)
+	label.modulate = Color(0.38, 0.88, 1.0, 0.95)
 	add_child(label)
 
 	if Game.waypoints_seen.has(statue_name):

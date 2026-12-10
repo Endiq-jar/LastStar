@@ -35,12 +35,13 @@ func _ready() -> void:
 
 	var label := Label3D.new()
 	_label = label
-	label.text = "Star Guard Ilyra\nTalk: F or Talk button"
+	label.text = "✦  Star Guard Ilyra  ✦\n[F] Talk"
 	label.position.y = 2.25
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.005
 	label.outline_size = 8
+	label.modulate = Color(1.0, 0.92, 0.65)
 	label.visibility_range_end = 22.0
 	label.visibility_range_end_margin = 3.0
 	add_child(label)
@@ -51,7 +52,7 @@ func _sync_following() -> void:
 	_scan_clock = 0.0
 	if _label == null: return
 	var following := bool(Game.guard_story.get("ilyra_following", false))
-	_label.text = "Ilyra · travelling companion\nF / Talk" if following else "Star Guard Ilyra\nTalk: F or Talk button"
+	_label.text = "✦  Ilyra · Travelling Companion  ✦\n[F] Talk" if following else "✦  Star Guard Ilyra  ✦\n[F] Talk"
 	set_process(following)
 	if not following:
 		global_position = _home

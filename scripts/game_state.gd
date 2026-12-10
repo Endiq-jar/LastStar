@@ -21,6 +21,49 @@ signal auth_changed()
 signal day_night_changed(is_day: bool)
 signal cutscene_started(id: String)
 signal cutscene_ended(id: String)
+signal sensor_vision_toggled(active: bool)
+signal echo_acquired(echo_data: Dictionary)
+signal echoes_updated()
+
+var sensor_vision_active: bool = false
+var sensor_vision_timer: float = 0.0
+var _echo_regen_clock: float = 0.0
+
+const SONATA_SETS: Dictionary = {
+	"Sierra Gale": {
+		"element": "Anemo",
+		"color": Color(0.25, 0.95, 0.82),
+		"two_piece": "+15% Anemo DMG & +15% Stamina Regen",
+		"five_piece": "+35% Heavy & Plunge DMG, Gliding Cost -50%",
+	},
+	"Molten Rift": {
+		"element": "Pyro",
+		"color": Color(1.0, 0.42, 0.15),
+		"two_piece": "+15% Pyro DMG & +14 Base ATK",
+		"five_piece": "+35% Skill & Liberation Burst DMG",
+	},
+	"Void Thunder": {
+		"element": "Electro",
+		"color": Color(0.75, 0.45, 1.0),
+		"two_piece": "+15% Electro DMG & +8% Crit Rate",
+		"five_piece": "+35% Normal Attack DMG & Energy Recharge +30%",
+	},
+	"Celestial Light": {
+		"element": "Universal",
+		"color": Color(1.0, 0.84, 0.35),
+		"two_piece": "+18% Base ATK & +12% Crit DMG",
+		"five_piece": "+25% All Elemental DMG & +15% Crit Rate",
+	},
+	"Rejuvenating Glow": {
+		"element": "Life",
+		"color": Color(0.35, 0.92, 0.55),
+		"two_piece": "+20% Max HP & Healing Bonus +15%",
+		"five_piece": "Passive 2% HP Regeneration & Protective Ward",
+	},
+}
+
+var echo_inventory: Array = []
+var equipped_echoes: Array = [null, null, null, null, null]
 
 var day_time: float = 0.32
 var is_day_time: bool = true
@@ -220,8 +263,15 @@ const AuthManagerScript := preload("res://scripts/auth_manager.gd")
 const AuthGateScript := preload("res://scripts/auth_gate.gd")
 const DiscordRpcScript := preload("res://scripts/discord_rpc.gd")
 const CutsceneDirectorScript := preload("res://scripts/cutscene_director.gd")
+const SEVEN_SEALS := preload("res://scripts/seven_seals_catalog.gd")
 var cutscene_director: Node
 var is_cutscene_playing := false
+var seven_seals_active: bool = false
+var seven_seals_arc: int = 1
+var seven_seals_main_quest: String = "main_01"
+var seven_seals_quest_stage: int = 0
+var seven_seals_completed_main: Array = []
+var seven_seals_completed_side: Array = []
 const MAX_ACTIVE_COMPANIONS := 2
 const STORY_MEMORY_GOAL := 25
 const MEMORY_SPELLS := {"memory_10": "tide_remedy", "memory_15": "winter_resolve", "memory_22": "dusk_seal"}
@@ -234,6 +284,45 @@ const STORY_MEMORIES := [
 
 func story_memory_owned(id: String) -> bool:
 	return ashvale_hollow_cleared if id == "ashvale" else bool(dungeon_clears.get(id, false))
+
+
+func is_seven_seals_active() -> bool:
+	return seven_seals_active or bool(guard_story.get("seven_seals_active", false))
+
+
+func complete_seven_seals_main(quest_id: String) -> void:
+	if not seven_seals_completed_main.has(quest_id):
+		seven_seals_completed_main.append(quest_id)
+		guard_story["seven_seals_completed_main"] = seven_seals_completed_main
+		coins += 500
+		starlight += 100
+		for i in range(SEVEN_SEALS.MAIN_QUESTS.size()):
+			var q: Dictionary = SEVEN_SEALS.MAIN_QUESTS[i]
+			if str(q["id"]) == quest_id:
+				if i + 1 < SEVEN_SEALS.MAIN_QUESTS.size():
+					var nxt: Dictionary = SEVEN_SEALS.MAIN_QUESTS[i + 1]
+					seven_seals_main_quest = str(nxt["id"])
+					seven_seals_arc = int(nxt.get("arc_index", 1))
+					guard_story["seven_seals_quest"] = seven_seals_main_quest
+					guard_story["seven_seals_arc"] = seven_seals_arc
+					toast.emit("✦ NEW MAIN QUEST: %s ✦" % str(nxt["title"]))
+				else:
+					toast.emit("✦ THE LAST STAR HAS BEEN FULFILLED! ✦")
+				break
+		save_collection()
+		collection_changed.emit()
+		stats_changed.emit()
+
+
+func complete_seven_seals_side(quest_id: String) -> void:
+	if not seven_seals_completed_side.has(quest_id):
+		seven_seals_completed_side.append(quest_id)
+		guard_story["seven_seals_completed_side"] = seven_seals_completed_side
+		coins += 150
+		starlight += 40
+		save_collection()
+		collection_changed.emit()
+		toast.emit("✦ Side Quest Completed! +150 Coins, +40 Starlight ✦")
 
 
 # Stories are derived from clear flags, including saves made before the
@@ -550,6 +639,20 @@ const BACKPACK_BONUS := [0, 5, 10]
 const BACKPACK_PRICES := [0, 100, 250]
 var owned_backpacks: Array[int] = [0]
 var equipped_backpack := 0
+const BetterGiSystemScript := preload("res://scripts/better_gi_system.gd")
+const OptimizationSuiteScript := preload("res://scripts/performance/optimization_suite.gd")
+var opt_suite: Node
+var current_gi_mode: int = 0
+var current_aa_mode: int = 1
+var bettergi_system: CanvasLayer
+var bettergi_auto_pick: bool = false
+var bettergi_auto_dialogue: bool = false
+var bettergi_streamer_uid_cover: bool = false
+var bettergi_spin_assist: bool = false
+var bettergi_fsr_scale: float = 1.0
+var bettergi_fps_cap: int = 60
+var bettergi_hdr_sdr_tonemap: bool = true
+var bettergi_metric_overlay: bool = false
 var _batcher: Node
 var _auth_manager: Node
 var _auth_gate: CanvasLayer
@@ -570,9 +673,318 @@ func _ready() -> void:
 	_setup_discord_rpc()
 	_setup_network_gate()
 	_setup_cutscene_director()
+	_setup_bettergi_system()
+	_setup_optimization_suite()
 	reset_account_state()
 	load_collection()
 	_sync_discord_rpc()
+
+
+func _process(delta: float) -> void:
+	if sensor_vision_active:
+		sensor_vision_timer -= delta
+		if sensor_vision_timer <= 0.0:
+			sensor_vision_active = false
+			sensor_vision_timer = 0.0
+			sensor_vision_toggled.emit(false)
+
+	# Sonata: Rejuvenating Glow 5-Piece passive HP regen
+	_echo_regen_clock += delta
+	if _echo_regen_clock >= 3.0:
+		_echo_regen_clock = 0.0
+		var sonatas := get_active_sonatas()
+		if int(sonatas.get("Rejuvenating Glow", 0)) >= 5:
+			heal(max_hp() * 0.02)
+
+
+func play_audio(method_name: String) -> void:
+	var amb := get_tree().get_first_node_in_group("ambience")
+	if amb and amb.has_method(method_name):
+		amb.call(method_name)
+
+
+func activate_sensor_vision() -> void:
+	sensor_vision_active = true
+	sensor_vision_timer = 7.0
+	play_audio("play_sensor_ping")
+	sensor_vision_toggled.emit(true)
+	toast.emit("✦ SENSOR VISION ACTIVE · 7s ✦")
+
+
+func _setup_starter_echoes() -> void:
+	if not echo_inventory.is_empty():
+		return
+	echo_inventory = [
+		{
+			"id": "echo_starter_gale",
+			"name": "Gale Sovereign",
+			"sonata": "Sierra Gale",
+			"cost": 3,
+			"rarity": 4,
+			"level": 1,
+			"main_stat": {"stat": "Anemo DMG%", "value": 14.0},
+			"sub_stats": [{"stat": "ATK", "value": 12.0}, {"stat": "Energy Recharge%", "value": 10.0}],
+			"description": "A resonant Anemo crest swirling with the winds of the frontier."
+		},
+		{
+			"id": "echo_starter_blaze",
+			"name": "Inferno Sentinel",
+			"sonata": "Molten Rift",
+			"cost": 3,
+			"rarity": 4,
+			"level": 1,
+			"main_stat": {"stat": "Pyro DMG%", "value": 14.0},
+			"sub_stats": [{"stat": "ATK", "value": 14.0}, {"stat": "Crit Rate%", "value": 5.0}],
+			"description": "An ignited core pulsating with molten embers."
+		},
+		{
+			"id": "echo_starter_thunder",
+			"name": "Volt Specter",
+			"sonata": "Void Thunder",
+			"cost": 3,
+			"rarity": 4,
+			"level": 1,
+			"main_stat": {"stat": "Electro DMG%", "value": 14.0},
+			"sub_stats": [{"stat": "Crit DMG%", "value": 12.0}, {"stat": "ATK", "value": 10.0}],
+			"description": "An electric phantom residue charged with relentless thunder."
+		},
+		{
+			"id": "echo_starter_celestial",
+			"name": "Celestial Plume",
+			"sonata": "Celestial Light",
+			"cost": 1,
+			"rarity": 3,
+			"level": 1,
+			"main_stat": {"stat": "ATK", "value": 20.0},
+			"sub_stats": [{"stat": "Crit Rate%", "value": 4.5}, {"stat": "Max HP", "value": 90.0}],
+			"description": "A radiant starlight feather offering pure offensive vigor."
+		},
+		{
+			"id": "echo_starter_glow",
+			"name": "Bloom Aegis",
+			"sonata": "Rejuvenating Glow",
+			"cost": 1,
+			"rarity": 3,
+			"level": 1,
+			"main_stat": {"stat": "Max HP", "value": 150.0},
+			"sub_stats": [{"stat": "DEF", "value": 15.0}, {"stat": "Stamina Regen%", "value": 12.0}],
+			"description": "A living crystal that restores vitality under pressure."
+		}
+	]
+	equipped_echoes = ["echo_starter_gale", "echo_starter_blaze", "echo_starter_thunder", "echo_starter_celestial", "echo_starter_glow"]
+
+
+func get_echo_by_id(id: String) -> Dictionary:
+	for e in echo_inventory:
+		if e is Dictionary and str(e.get("id", "")) == id:
+			return e
+	return {}
+
+
+func equip_echo(slot: int, echo_id: String) -> bool:
+	if slot < 0 or slot >= 5:
+		return false
+	var target := get_echo_by_id(echo_id)
+	if target.is_empty():
+		return false
+	for i in range(equipped_echoes.size()):
+		if str(equipped_echoes[i]) == echo_id:
+			equipped_echoes[i] = null
+	equipped_echoes[slot] = echo_id
+	save_collection()
+	echoes_updated.emit()
+	stats_changed.emit()
+	var echo_name: String = str(target.get("name", "Echo"))
+	toast.emit("✦ Equipped %s (Slot %d) ✦" % [echo_name, slot + 1])
+	return true
+
+
+func unequip_echo(slot: int) -> bool:
+	if slot < 0 or slot >= 5 or equipped_echoes[slot] == null:
+		return false
+	equipped_echoes[slot] = null
+	save_collection()
+	echoes_updated.emit()
+	stats_changed.emit()
+	toast.emit("✦ Unequipped Slot %d ✦" % (slot + 1))
+	return true
+
+
+func tune_echo(echo_id: String) -> bool:
+	for i in range(echo_inventory.size()):
+		var e: Dictionary = echo_inventory[i]
+		if str(e.get("id", "")) == echo_id:
+			var lvl: int = int(e.get("level", 1))
+			if lvl >= 20:
+				toast.emit("Echo is already at Maximum Level (Lv. 20)!")
+				return false
+			var starlight_cost := 4 + lvl
+			var coin_cost := 20 + lvl * 5
+			if starlight < starlight_cost or coins < coin_cost:
+				toast.emit("Need %d Starlight and %d Coins to tune!" % [starlight_cost, coin_cost])
+				return false
+			starlight -= starlight_cost
+			coins -= coin_cost
+			e["level"] = lvl + 1
+			if e.has("main_stat") and e["main_stat"] is Dictionary:
+				var ms: Dictionary = e["main_stat"]
+				ms["value"] = float(ms.get("value", 10.0)) * 1.15
+			echo_inventory[i] = e
+			save_collection()
+			echoes_updated.emit()
+			stats_changed.emit()
+			play_audio("play_ui_chime")
+			toast.emit("✦ Tuned %s to Lv. %d! ✦" % [str(e.get("name", "Echo")), lvl + 1])
+			return true
+	return false
+
+
+func get_active_sonatas() -> Dictionary:
+	var counts: Dictionary = {}
+	for slot_id in equipped_echoes:
+		if slot_id == null or str(slot_id).is_empty():
+			continue
+		var echo := get_echo_by_id(str(slot_id))
+		if not echo.is_empty():
+			var s: String = str(echo.get("sonata", ""))
+			counts[s] = int(counts.get(s, 0)) + 1
+	return counts
+
+
+func get_echo_atk_bonus() -> float:
+	var total := 0.0
+	for slot_id in equipped_echoes:
+		if slot_id == null or str(slot_id).is_empty():
+			continue
+		var echo := get_echo_by_id(str(slot_id))
+		if not echo.is_empty():
+			var ms: Dictionary = echo.get("main_stat", {})
+			if str(ms.get("stat", "")) == "ATK":
+				total += float(ms.get("value", 0.0))
+			var subs: Array = echo.get("sub_stats", [])
+			for sub in subs:
+				if sub is Dictionary and str(sub.get("stat", "")) == "ATK":
+					total += float(sub.get("value", 0.0))
+	var sonatas := get_active_sonatas()
+	if int(sonatas.get("Molten Rift", 0)) >= 2:
+		total += 14.0
+	if int(sonatas.get("Celestial Light", 0)) >= 2:
+		total += float(character().get("attack", 40.0)) * 0.18
+	return total
+
+
+func get_echo_hp_bonus() -> float:
+	var total := 0.0
+	for slot_id in equipped_echoes:
+		if slot_id == null or str(slot_id).is_empty():
+			continue
+		var echo := get_echo_by_id(str(slot_id))
+		if not echo.is_empty():
+			var ms: Dictionary = echo.get("main_stat", {})
+			if str(ms.get("stat", "")) == "Max HP":
+				total += float(ms.get("value", 0.0))
+			var subs: Array = echo.get("sub_stats", [])
+			for sub in subs:
+				if sub is Dictionary and str(sub.get("stat", "")) == "Max HP":
+					total += float(sub.get("value", 0.0))
+	var sonatas := get_active_sonatas()
+	if int(sonatas.get("Rejuvenating Glow", 0)) >= 2:
+		total += float(character().get("max_hp", 1000.0)) * 0.20
+	return total
+
+
+func get_echo_crit_rate() -> float:
+	var total := 0.05
+	for slot_id in equipped_echoes:
+		if slot_id == null or str(slot_id).is_empty():
+			continue
+		var echo := get_echo_by_id(str(slot_id))
+		if not echo.is_empty():
+			var ms: Dictionary = echo.get("main_stat", {})
+			if str(ms.get("stat", "")) == "Crit Rate%":
+				total += float(ms.get("value", 0.0)) * 0.01
+			var subs: Array = echo.get("sub_stats", [])
+			for sub in subs:
+				if sub is Dictionary and str(sub.get("stat", "")) == "Crit Rate%":
+					total += float(sub.get("value", 0.0)) * 0.01
+	var sonatas := get_active_sonatas()
+	if int(sonatas.get("Void Thunder", 0)) >= 2:
+		total += 0.08
+	if int(sonatas.get("Celestial Light", 0)) >= 5:
+		total += 0.15
+	return total
+
+
+func get_echo_damage_mult(elem_id: int) -> float:
+	var mult := 0.0
+	var sonatas := get_active_sonatas()
+	if elem_id == 0 and int(sonatas.get("Sierra Gale", 0)) >= 2:
+		mult += 0.15
+	elif elem_id == 1 and int(sonatas.get("Molten Rift", 0)) >= 2:
+		mult += 0.15
+	elif elem_id == 2 and int(sonatas.get("Void Thunder", 0)) >= 2:
+		mult += 0.15
+	if int(sonatas.get("Celestial Light", 0)) >= 5:
+		mult += 0.25
+	return mult
+
+
+func roll_echo_drop(source_name: String, elem_id: int, rarity: int = 1) -> Dictionary:
+	var roll := randf()
+	var threshold := 1.0 if rarity >= 4 else (0.65 if rarity >= 2 else 0.45)
+	if roll > threshold and not echo_inventory.is_empty():
+		return {}
+
+	var sonata_keys := ["Sierra Gale", "Molten Rift", "Void Thunder", "Celestial Light", "Rejuvenating Glow"]
+	var sonata: String = sonata_keys[clampi(elem_id, 0, 2)]
+	if randf() > 0.65:
+		sonata = sonata_keys[randi() % sonata_keys.size()]
+
+	var names_by_sonata := {
+		"Sierra Gale": ["Zephyr Sovereign", "Tempest Wisp", "Aero Predator", "Gale Howler"],
+		"Molten Rift": ["Inferno Core", "Blaze Golem", "Pyro Sprite", "Cinder Drake"],
+		"Void Thunder": ["Volt Phantom", "Electro Sentry", "Storm Dynamo", "Surge Claw"],
+		"Celestial Light": ["Starlight Herald", "Prism Warden", "Aegis Sentinel", "Radiant Archon"],
+		"Rejuvenating Glow": ["Life Bloom", "Verdant Core", "Rooted Guardian", "Mend Sprite"]
+	}
+	var name_list: Array = names_by_sonata.get(sonata, ["Resonant Core"])
+	var echo_name: String = str(name_list[randi() % name_list.size()])
+	var echo_id := "echo_%d_%d" % [Time.get_ticks_msec(), randi() % 10000]
+
+	var main_stat := {}
+	var roll_stat := randi() % 3
+	if roll_stat == 0:
+		main_stat = {"stat": "ATK", "value": 15.0 + float(rarity) * 6.0}
+	elif roll_stat == 1:
+		main_stat = {"stat": "Max HP", "value": 100.0 + float(rarity) * 45.0}
+	else:
+		var elem_tag := "Anemo" if sonata == "Sierra Gale" else ("Pyro" if sonata == "Molten Rift" else ("Electro" if sonata == "Void Thunder" else "All"))
+		main_stat = {"stat": "%s DMG%%" % elem_tag, "value": 10.0 + float(rarity) * 3.5}
+
+	var sub_stats: Array[Dictionary] = [
+		{"stat": "Crit Rate%", "value": 3.0 + float(rarity) * 1.2},
+		{"stat": "ATK", "value": 6.0 + float(rarity) * 3.0}
+	]
+
+	var new_echo := {
+		"id": echo_id,
+		"name": echo_name,
+		"sonata": sonata,
+		"cost": 1 if rarity <= 2 else (3 if rarity <= 4 else 4),
+		"rarity": clampi(rarity, 1, 5),
+		"level": 1,
+		"main_stat": main_stat,
+		"sub_stats": sub_stats,
+		"description": "Resonant entity absorbed from defeated %s." % source_name
+	}
+
+	echo_inventory.append(new_echo)
+	save_collection()
+	echo_acquired.emit(new_echo)
+	echoes_updated.emit()
+	play_audio("play_ui_chime")
+	toast.emit("✦ ECHO ABSORBED: %s (%s) ✦" % [echo_name, sonata])
+	return new_echo
 
 
 func _setup_batcher() -> void:
@@ -701,6 +1113,15 @@ func reset_account_state() -> void:
 	next_drop_id = 1
 	owned_backpacks = [0]
 	equipped_backpack = 0
+	echo_inventory.clear()
+	equipped_echoes = [null, null, null, null, null]
+	_setup_starter_echoes()
+	seven_seals_active = false
+	seven_seals_arc = 1
+	seven_seals_main_quest = "main_01"
+	seven_seals_quest_stage = 0
+	seven_seals_completed_main.clear()
+	seven_seals_completed_side.clear()
 	wander = null
 	is_cutscene_playing = false
 	reset_run()
@@ -824,7 +1245,7 @@ func character() -> Dictionary:
 
 
 func max_hp() -> float:
-	return float(character()["max_hp"]) + regional_quest_hp_bonus()
+	return float(character()["max_hp"]) + regional_quest_hp_bonus() + get_echo_hp_bonus()
 
 
 func _ensure_health() -> void:
@@ -966,7 +1387,8 @@ func study_wander_spell(id: String) -> bool:
 
 
 func attack_power() -> float:
-	return (float(character()["attack"]) + regional_quest_atk_bonus()) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0) * atk_buff_mult * companion_attack_bonus()
+	var base := (float(character()["attack"]) + regional_quest_atk_bonus() + get_echo_atk_bonus()) * (1.0 + 0.12 * float(character_levels[party_index] - 1)) * (1.0 + WEAPONS.bonus(equipped_weapon) if character()["weapon"] == "sword" else 1.0) * atk_buff_mult * companion_attack_bonus()
+	return base * (1.0 + get_echo_damage_mult(int(character().get("element_id", 0))))
 
 
 func switch_character(index: int) -> void:
@@ -1142,6 +1564,14 @@ func save_collection() -> bool:
 	cfg.set_value("wander", "slots", wander_slots)
 	cfg.set_value("story", "dropped_items", dropped_items)
 	cfg.set_value("story", "next_drop_id", next_drop_id)
+	cfg.set_value("echoes", "inventory", echo_inventory)
+	cfg.set_value("echoes", "equipped", equipped_echoes)
+	cfg.set_value("seven_seals", "active", seven_seals_active)
+	cfg.set_value("seven_seals", "arc", seven_seals_arc)
+	cfg.set_value("seven_seals", "main_quest", seven_seals_main_quest)
+	cfg.set_value("seven_seals", "stage", seven_seals_quest_stage)
+	cfg.set_value("seven_seals", "completed_main", seven_seals_completed_main)
+	cfg.set_value("seven_seals", "completed_side", seven_seals_completed_side)
 	var err := cfg.save(_collection_save_path())
 	if err != OK:
 		push_warning("LastStar: could not save the offline collection (%d)" % err)
@@ -1246,7 +1676,24 @@ func load_collection() -> void:
 	var saved_items = cfg.get_value("collection", "items", {})
 	if saved_items is Dictionary:
 		collectibles = saved_items
+	var saved_echoes = cfg.get_value("echoes", "inventory", [])
+	if saved_echoes is Array and not saved_echoes.is_empty():
+		echo_inventory = saved_echoes
+	else:
+		_setup_starter_echoes()
+	var saved_equipped = cfg.get_value("echoes", "equipped", [])
+	if saved_equipped is Array and saved_equipped.size() == 5:
+		equipped_echoes = saved_equipped
+	seven_seals_active = bool(cfg.get_value("seven_seals", "active", false))
+	seven_seals_arc = int(cfg.get_value("seven_seals", "arc", 1))
+	seven_seals_main_quest = str(cfg.get_value("seven_seals", "main_quest", "main_01"))
+	seven_seals_quest_stage = int(cfg.get_value("seven_seals", "stage", 0))
+	var saved_main = cfg.get_value("seven_seals", "completed_main", [])
+	seven_seals_completed_main = saved_main if saved_main is Array else []
+	var saved_side = cfg.get_value("seven_seals", "completed_side", [])
+	seven_seals_completed_side = saved_side if saved_side is Array else []
 	collection_changed.emit()
+	echoes_updated.emit()
 
 
 func grant_memory_spell(memory_id: String) -> String:
@@ -2608,6 +3055,16 @@ func _setup_settings() -> void:
 		var key := int(cfg.get_value("keys", action, 0))
 		if key > 0:
 			_apply_key(action, key)
+	bettergi_auto_pick = bool(cfg.get_value("bettergi", "auto_pick", false))
+	bettergi_auto_dialogue = bool(cfg.get_value("bettergi", "auto_dialogue", false))
+	bettergi_streamer_uid_cover = bool(cfg.get_value("bettergi", "streamer_uid_cover", false))
+	bettergi_spin_assist = bool(cfg.get_value("bettergi", "spin_assist", false))
+	bettergi_fsr_scale = float(cfg.get_value("bettergi", "fsr_scale", 1.0))
+	bettergi_fps_cap = int(cfg.get_value("bettergi", "fps_cap", 60))
+	bettergi_hdr_sdr_tonemap = bool(cfg.get_value("bettergi", "hdr_sdr_tonemap", true))
+	bettergi_metric_overlay = bool(cfg.get_value("bettergi", "metric_overlay", false))
+	current_gi_mode = int(cfg.get_value("graphics", "gi_mode", 0))
+	current_aa_mode = int(cfg.get_value("graphics", "aa_mode", 1))
 
 
 func set_bus_level(bus: String, value: float, persist: bool = true) -> void:
@@ -2670,8 +3127,113 @@ func save_settings() -> void:
 	cfg.set_value("controls", "sensitivity", camera_sensitivity)
 	for action in REBIND_ACTIONS:
 		cfg.set_value("keys", action, key_for_action(action))
+	cfg.set_value("bettergi", "auto_pick", bettergi_auto_pick)
+	cfg.set_value("bettergi", "auto_dialogue", bettergi_auto_dialogue)
+	cfg.set_value("bettergi", "streamer_uid_cover", bettergi_streamer_uid_cover)
+	cfg.set_value("bettergi", "spin_assist", bettergi_spin_assist)
+	cfg.set_value("bettergi", "fsr_scale", bettergi_fsr_scale)
+	cfg.set_value("bettergi", "fps_cap", bettergi_fps_cap)
+	cfg.set_value("bettergi", "hdr_sdr_tonemap", bettergi_hdr_sdr_tonemap)
+	cfg.set_value("bettergi", "metric_overlay", bettergi_metric_overlay)
+	cfg.set_value("graphics", "gi_mode", current_gi_mode)
+	cfg.set_value("graphics", "aa_mode", current_aa_mode)
 	if cfg.save("user://settings.cfg") != OK:
 		push_warning("LastStar: could not save settings")
+
+
+func _setup_optimization_suite() -> void:
+	if opt_suite == null:
+		opt_suite = OptimizationSuiteScript.new()
+		opt_suite.name = "OptimizationSuite"
+		add_child(opt_suite)
+
+
+func set_gi_mode(mode: int) -> void:
+	current_gi_mode = mode
+	var world := get_tree().get_first_node_in_group("world") as Node
+	if world != null:
+		var env_node: WorldEnvironment = world.get_node_or_null("WorldEnvironment")
+		if env_node != null and env_node.environment != null and opt_suite != null:
+			opt_suite.call("set_global_illumination_mode", env_node.environment, mode)
+	save_settings()
+	var names := ["Off", "SDFGI (Dynamic)", "VoxelGI", "Lightmap (Baked)"]
+	toast.emit("Global Illumination: %s" % names[clampi(mode, 0, names.size() - 1)])
+
+
+func set_aa_mode(mode: int) -> void:
+	current_aa_mode = mode
+	if opt_suite != null:
+		opt_suite.call("set_anti_aliasing_mode", mode)
+	save_settings()
+	var names := ["Disabled", "FXAA (Fast)", "TAA (Temporal)", "MSAA 2x", "MSAA 4x", "MSAA 8x"]
+	toast.emit("Anti-Aliasing: %s" % names[clampi(mode, 0, names.size() - 1)])
+
+
+func _setup_bettergi_system() -> void:
+	if bettergi_system == null:
+		bettergi_system = BetterGiSystemScript.new()
+		bettergi_system.name = "BetterGISystem"
+		add_child(bettergi_system)
+
+
+func set_bettergi_auto_pick(enabled: bool) -> void:
+	bettergi_auto_pick = enabled
+	save_settings()
+	toast.emit("BetterGI Auto-Loot: %s" % ("Enabled" if enabled else "Disabled"))
+
+
+func set_bettergi_auto_dialogue(enabled: bool) -> void:
+	bettergi_auto_dialogue = enabled
+	save_settings()
+	toast.emit("BetterGI Auto-Dialogue: %s" % ("Enabled" if enabled else "Disabled"))
+
+
+func set_bettergi_streamer_uid_cover(enabled: bool) -> void:
+	bettergi_streamer_uid_cover = enabled
+	save_settings()
+	toast.emit("BetterGI Streamer Privacy Mode: %s" % ("Enabled" if enabled else "Disabled"))
+
+
+func set_bettergi_spin_assist(enabled: bool) -> void:
+	bettergi_spin_assist = enabled
+	save_settings()
+	toast.emit("BetterGI 360 Spin Macro [T]: %s" % ("Enabled" if enabled else "Disabled"))
+
+
+func set_bettergi_fps_cap(fps: int) -> void:
+	bettergi_fps_cap = fps
+	Engine.max_fps = fps
+	save_settings()
+	toast.emit("Max FPS: %s" % ("Uncapped" if fps == 0 else str(fps)))
+
+
+func set_bettergi_fsr_scale(scale_val: float) -> void:
+	bettergi_fsr_scale = clampf(scale_val, 0.5, 1.5)
+	var vp := get_viewport()
+	if vp != null:
+		vp.scaling_3d_scale = bettergi_fsr_scale
+		if bettergi_fsr_scale != 1.0:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+		else:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	save_settings()
+	toast.emit("3D Render Scale: %d%% (%s)" % [int(bettergi_fsr_scale * 100.0), "FSR 1.0" if bettergi_fsr_scale != 1.0 else "Native"])
+
+
+func set_bettergi_hdr_sdr_tonemap(enabled: bool) -> void:
+	bettergi_hdr_sdr_tonemap = enabled
+	if bettergi_system != null and bettergi_system.has_method("set_post_process_enabled"):
+		bettergi_system.call("set_post_process_enabled", enabled)
+	save_settings()
+	toast.emit("HDR-to-SDR Tonemap: %s" % ("Enabled" if enabled else "Disabled"))
+
+
+func set_bettergi_metric_overlay(enabled: bool) -> void:
+	bettergi_metric_overlay = enabled
+	if bettergi_system != null and bettergi_system.has_method("set_metric_overlay_visible"):
+		bettergi_system.call("set_metric_overlay_visible", enabled)
+	save_settings()
+	toast.emit("Performance Telemetry Overlay: %s" % ("Enabled" if enabled else "Disabled"))
 
 
 func quality_name() -> String:

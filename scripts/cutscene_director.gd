@@ -392,6 +392,70 @@ const CUTSCENES := [
 				"flash": Color(1.0, 0.9, 0.6, 0.6)
 			}
 		]
+	},
+	{
+		"id": "vorath_awakening",
+		"act": "Expansion Act I",
+		"act_tag": "EXPANSION ARC I · THE CRIMSON ARRIVAL",
+		"title": "The Null Sovereign Awakens",
+		"desc": "The Last Seal shatters, turning the sky crimson. The Wander Chronicles reveals the truth before Vorath descends.",
+		"unlock_hint": "Conquer the Last Seal and escape the crumbling depths",
+		"shots": [
+			{
+				"cam_start": Vector3(0.0, 50.0, 70.0),
+				"cam_end": Vector3(0.0, 25.0, 35.0),
+				"look_start": Vector3(0.0, 5.0, 0.0),
+				"look_end": Vector3(0.0, 2.0, 0.0),
+				"duration": 5.5,
+				"speaker": "The Wander Chronicles",
+				"text": "The dungeons were not tombs... they were anchors! Seven cradles raised by the Protectors to shield humanity from the devouring Null!",
+				"sfx": "revelation",
+				"flash": Color(0.9, 0.1, 0.2, 0.6)
+			},
+			{
+				"cam_start": Vector3(-20.0, 15.0, 25.0),
+				"cam_end": Vector3(5.0, 8.0, 15.0),
+				"look_start": Vector3(0.0, 3.0, 0.0),
+				"look_end": Vector3(0.0, 1.5, 0.0),
+				"duration": 5.5,
+				"speaker": "Vorath, the Null Sovereign",
+				"text": "Mortals of Astra... you have severed the boundary! Now gaze upon the crimson rift and know the hunger of the void!",
+				"sfx": "dread",
+				"flash": Color(0.65, 0.05, 0.75, 0.7)
+			}
+		]
+	},
+	{
+		"id": "seven_seals_shattered",
+		"act": "Expansion Act II",
+		"act_tag": "EXPANSION ARC II · THE WORLD BEYOND",
+		"title": "The Dimensional Gateways",
+		"desc": "Vorath's defeat reveals the truth: the boundary was protecting Astra from the Exiled Dominion and the magicians of Elyndor.",
+		"unlock_hint": "Defeat Vorath, the Null Sovereign",
+		"shots": [
+			{
+				"cam_start": Vector3(0.0, 30.0, 45.0),
+				"cam_end": Vector3(0.0, 12.0, 20.0),
+				"look_start": Vector3(0.0, 2.0, 0.0),
+				"look_end": Vector3(0.0, 1.5, 0.0),
+				"duration": 5.5,
+				"speaker": "Lyra Valestine",
+				"text": "Starbearer! We are the magicians of Aurelion. The barrier between our worlds has fallen, and Emperor Caelthar prepares his march!",
+				"sfx": "starlight",
+				"flash": Color(0.4, 0.8, 1.0, 0.5)
+			},
+			{
+				"cam_start": Vector3(-15.0, 10.0, 18.0),
+				"cam_end": Vector3(10.0, 6.0, 12.0),
+				"look_start": Vector3(0.0, 2.0, 0.0),
+				"look_end": Vector3(0.0, 1.2, 0.0),
+				"duration": 6.0,
+				"speaker": "The Living Promise",
+				"text": "Seven Kingdoms. Seven Protectors. Two worlds bound by a single truth. The age of the Seven Seals has begun.",
+				"sfx": "triumph",
+				"flash": Color(1.0, 0.85, 0.4, 0.5)
+			}
+		]
 	}
 ]
 
@@ -564,7 +628,7 @@ func _build_ui() -> void:
 
 	_speaker_label = Label.new()
 	_speaker_label.add_theme_font_size_override("font_size", 16)
-	_speaker_label.add_theme_color_override("font_color", UI.ACCENT)
+	_speaker_label.add_theme_color_override("font_color", UI.GOLD)
 	dlayout.add_child(_speaker_label)
 
 	_dialogue_label = Label.new()
@@ -575,10 +639,10 @@ func _build_ui() -> void:
 	dlayout.add_child(_dialogue_label)
 
 	_advance_hint = Label.new()
-	_advance_hint.text = "Click, Tap or press Space / Enter to advance  ▾"
+	_advance_hint.text = "✦  Click or Press Space / Enter to advance  ▾"
 	_advance_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_advance_hint.add_theme_font_size_override("font_size", 12)
-	_advance_hint.add_theme_color_override("font_color", Color(0.70, 0.70, 0.82, 0.75))
+	_advance_hint.add_theme_color_override("font_color", UI.CYAN)
 	dlayout.add_child(_advance_hint)
 
 

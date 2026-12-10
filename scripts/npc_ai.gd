@@ -3,6 +3,7 @@ extends Node
 ## available, with an offline human-style fallback and strict character filter.
 
 signal reply_ready(npc_key: String, reply_text: String, used_fallback: bool)
+signal story_reconstructed(story_text: String, used_fallback: bool)
 
 const SECRET_SCRIPT_PATH := "res://scripts/npc_ai_secret.gd"
 const LOCAL_KEY_PATH := "user://gemini_api_key.txt"
@@ -12,6 +13,7 @@ const MAX_REPLY_CHARS := 220
 
 var _http: HTTPRequest
 var _histories: Dictionary = {}
+var _pending_request_type := "chat"
 var _pending_key := ""
 var _pending_context: Dictionary = {}
 var _pending_prompt := ""
@@ -168,12 +170,70 @@ func ask_npc(npc_key: String, context: Dictionary, player_text: String) -> void:
 	_request_seq += 1
 	_active_seq = _request_seq
 	_busy = true
+	_pending_request_type = "chat"
 	_pending_key = npc_key
 	_pending_context = context.duplicate(true)
 	_pending_prompt = user_msg
 	_pending_model_idx = 0
 	_pending_disable_thinking = true
 	_send_gemini_request(key)
+
+
+func reconstruct_story(context: Dictionary) -> void:
+	var key := get_api_key()
+	if key == "" or not is_inside_tree():
+		var fallback := offline_story_reconstruction(context)
+		story_reconstructed.emit(fallback, true)
+		return
+	_ensure_http()
+	if _busy:
+		_http.cancel_request()
+	_request_seq += 1
+	_active_seq = _request_seq
+	_busy = true
+	_pending_request_type = "reconstruct_story"
+	_pending_key = "story_chronicle"
+	_pending_context = context.duplicate(true)
+	_pending_prompt = "Synthesize and reconstruct the complete epic chronicle of Elaris from all recovered memory fragments, the sacrifice of the seven seals, and the journey of the wanderers."
+	_pending_model_idx = 0
+	_pending_disable_thinking = true
+	_send_gemini_story_request(key)
+
+
+func _send_gemini_story_request(api_key: String) -> void:
+	var model: String = MODELS[clampi(_pending_model_idx, 0, MODELS.size() - 1)]
+	var url := "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s" % [model, api_key.uri_encode()]
+	var sys_prompt := "You are the Grand Chronicler of Elaris in LastStar. Synthesize a majestic, poetic, and emotionally resonant reconstructed saga of the realm from the player's discovered memory fragments, the Seven Seals, the truth of the First Silence, and the journey of the wanderers. Structure your chronicle into four titled chapters: I. The Falling of the Light, II. The Seven Shields and the Forgotten Oaths, III. Echoes of the Hollows, and IV. The Renewal of the Last Star. Write in a mythic high-fantasy tone inspired by Genshin Impact and Wuthering Waves archive chronicles. Keep formatting clean with clear chapter headings and paragraphs."
+	var context_summary := "Recovered Memories (%d/25): %s. Sigils Recovered (%d/%d). Slimes Defeated: %d. Waypoints Awakened: %d. Recent Events: %s" % [
+		int(_pending_context.get("memory_count", 0)),
+		str(_pending_context.get("memories_summary", "Ancient fragments of the first silence")),
+		int(_pending_context.get("sigils", 0)),
+		int(_pending_context.get("total_sigils", 12)),
+		int(_pending_context.get("slimes", 0)),
+		int(_pending_context.get("waypoints", 0)),
+		str(_pending_context.get("recent_events", "The wanderers traverse the painted valleys"))
+	]
+	var gen_cfg: Dictionary = {
+		"temperature": 0.75,
+		"maxOutputTokens": 900,
+	}
+	if _pending_disable_thinking and model.begins_with("gemini-2.5"):
+		gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+	var payload := {
+		"system_instruction": {"parts": [{"text": sys_prompt}]},
+		"contents": [{"role": "user", "parts": [{"text": context_summary}]}],
+		"generationConfig": gen_cfg,
+	}
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	var err := _http.request(url, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+	if err != OK:
+		_finish_story_fallback()
+
+
+func _finish_story_fallback() -> void:
+	_busy = false
+	var fallback := offline_story_reconstruction(_pending_context)
+	story_reconstructed.emit(fallback, true)
 
 
 func _send_gemini_request(api_key: String) -> void:
@@ -212,6 +272,27 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 	if _active_seq <= 0 or _active_seq != _request_seq:
 		return
 	var api_key := get_api_key()
+
+	if _pending_request_type == "reconstruct_story":
+		if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+			var parsed = JSON.parse_string(body.get_string_from_utf8())
+			var extracted := _extract_text(parsed)
+			if extracted != "":
+				_busy = false
+				story_reconstructed.emit(extracted, false)
+				return
+		if response_code == 400 and _pending_disable_thinking and api_key != "":
+			_pending_disable_thinking = false
+			_send_gemini_story_request(api_key)
+			return
+		if (response_code == 404 or response_code == 429 or response_code >= 500) and _pending_model_idx + 1 < MODELS.size() and api_key != "":
+			_pending_model_idx += 1
+			_pending_disable_thinking = false
+			_send_gemini_story_request(api_key)
+			return
+		_finish_story_fallback()
+		return
+
 	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
 		var parsed = JSON.parse_string(body.get_string_from_utf8())
 		var extracted := _extract_text(parsed)
@@ -337,3 +418,26 @@ static func offline_human_reply(ctx: Dictionary, player_msg: String) -> String:
 		var idx := absi(player_msg.hash()) % snippets.size()
 		reply = snippets[idx]
 	return sanitize_reply(reply)
+
+
+static func offline_story_reconstruction(ctx: Dictionary) -> String:
+	var mem_count := int(ctx.get("memory_count", 0))
+	var sigils := int(ctx.get("sigils", 0))
+	var slimes := int(ctx.get("slimes", 0))
+	var waypoints := int(ctx.get("waypoints", 0))
+
+	var lines: Array[String] = []
+	lines.append("✦  CHRONICLE OF ELARIS: THE RECONSTRUCTION  ✦\n")
+	lines.append("Chapter I: The Falling of the Light & The First Silence")
+	lines.append("Long ago, before the painted valleys fell still, Elaris thrived beneath seven luminous stars. When the First Silence swept across the heavens, darkness fell like an encroaching frost, shattering the horizon into abyssal hollows. Yet in that darkest hour, one promise endured: that no settlement would face the silence alone.\n")
+
+	lines.append("Chapter II: The Seven Shields and The Forgotten Oaths")
+	lines.append("The ancient archives at the Memory Vault and Lunareth tell the truth long hidden: the Seven Seals were never prisons or solitary fortresses—they were shields, raised through the shared will of ordinary artisans, cooks, sentries, and wanderers. From Mira's dispatches in Ashvale to the drowning bells of Tidefall, courage was not found in solitude, but in the decision to stand together at the breach.\n")
+
+	lines.append("Chapter III: Voices from the Hollows & The Cost of the Wall")
+	lines.append("Across %d recovered memory fragments, the sorrow of the past speaks with vivid clarity. At Ravenhold, defenders held the battlements to buy safe passage for fleeing families, their sacrifice etched into granite. The one who survived to count the losses became the Keeper—consumed by grief, turning protection into an unyielding cage of obedience. Yet every seed planted by Orin's orchard elders and every crystal tuned in Glassheaven whispered that true strength requires trust.\n" % mem_count)
+
+	lines.append("Chapter IV: The Last Star and The Realm Renewed")
+	lines.append("Now, through your expedition—recovering %d star sigils, vanquishing %d hollow fiends, and reawakening %d celestial waypoints—the fractured resonance of Elaris breathes anew. At the heart of Aetheris, the Last Seal awaits not a conqueror's blade, but the return of witnesses. Light freely shared can never be extinguished, and the Last Star shines once more across the dawn." % [sigils, slimes, waypoints])
+
+	return "\n".join(lines)

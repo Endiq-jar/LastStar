@@ -195,6 +195,21 @@ func take_hit(power: float, element: int, direction: Vector3) -> void:
 			if _repeat_hits >= 3:
 				_adapted_element = element
 		else:
+			if (_last_hit_element == 0 and element == 1) or (_last_hit_element == 1 and element == 0):
+				Game.toast.emit("✦ SWIRL · PYRO ✦")
+				Game.play_audio("play_reaction")
+				final_power *= 1.8
+				FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1.0, 0.45, 0.15), 4.0)
+			elif (_last_hit_element == 1 and element == 2) or (_last_hit_element == 2 and element == 1):
+				Game.toast.emit("✦ OVERLOAD ✦")
+				Game.play_audio("play_reaction")
+				final_power *= 2.2
+				FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(1.0, 0.25, 0.85), 5.0)
+			elif (_last_hit_element == 0 and element == 2) or (_last_hit_element == 2 and element == 0):
+				Game.toast.emit("✦ SWIRL · ELECTRO ✦")
+				Game.play_audio("play_reaction")
+				final_power *= 1.8
+				FX.ring_burst(get_parent(), global_position + Vector3(0, 1.0, 0), Color(0.75, 0.45, 1.0), 4.0)
 			if _adapted_element >= 0 and element != _adapted_element:
 				final_power *= 1.25
 				_adapted_element = -1
@@ -206,6 +221,7 @@ func take_hit(power: float, element: int, direction: Vector3) -> void:
 	_refresh_label()
 	if hp <= 0.0:
 		_dead = true
+		Game.roll_echo_drop("Hollow Sentry", element, 2)
 		defeated.emit()
 		queue_free()
 
