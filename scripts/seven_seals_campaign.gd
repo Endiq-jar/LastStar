@@ -4,6 +4,7 @@ extends Node
 ## Vorath world boss manifestation, dimensional portals, and campaign progression.
 
 const VORATH_SCRIPT := preload("res://scripts/vorath_boss.gd")
+const FX := preload("res://scripts/fx.gd")
 
 static var _instance: Node = null
 

@@ -9,6 +9,7 @@ const AdventureMenu := preload("res://scripts/adventure_menu.gd")
 const WorldMapDialog := preload("res://scripts/world_map_dialog.gd")
 const SETTLEMENTS := preload("res://scripts/settlement_data.gd")
 const PerformanceMonitor := preload("res://scripts/performance/performance_monitor.gd")
+const FX := preload("res://scripts/fx.gd")
 ## Loaded at runtime rather than preloaded: a preload that fails to resolve
 ## reports only "could not resolve script" against *this* file, which hides the
 ## real error inside the wheel. load() keeps the failure local and survivable -

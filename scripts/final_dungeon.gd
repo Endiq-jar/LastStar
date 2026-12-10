@@ -10,6 +10,7 @@ const TORCH := preload("res://assets/dungeon/torch_lit.gltf.glb")
 const SENTRY := preload("res://scripts/hollow_sentry.gd")
 const BOSS := preload("res://scripts/hollow_warden.gd")
 const CAMPAIGN := preload("res://scripts/seven_seals_campaign.gd")
+const FX := preload("res://scripts/fx.gd")
 const SECTOR_LENGTH := 100.0
 const SECTORS := 10
 const DESCENT_PER_SECTOR := 8.0

@@ -7,6 +7,7 @@ const KEEPER := preload("res://assets/creatures/Ninja.gltf")
 const DEMON := preload("res://assets/creatures/Demon.gltf")
 const DRAGON := preload("res://assets/creatures/Dragon_Evolved.gltf")
 const BLUE_DEMON := preload("res://assets/creatures/BlueDemon.gltf")
+const FX := preload("res://scripts/fx.gd")
 static var _warning_discs: Dictionary = {}
 static var _warning_stripe: BoxMesh
 static var _warning_ring: TorusMesh

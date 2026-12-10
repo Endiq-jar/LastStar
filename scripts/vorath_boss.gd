@@ -11,6 +11,7 @@ signal defeated
 
 const BLUE_DEMON := preload("res://assets/creatures/BlueDemon.gltf")
 const DEMON := preload("res://assets/creatures/Demon.gltf")
+const FX := preload("res://scripts/fx.gd")
 
 var max_hp := 4800.0
 var hp := 4800.0

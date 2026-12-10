@@ -3,6 +3,7 @@ extends CharacterBody3D
 signal defeated
 const CREATURE := preload("res://assets/creatures/Ghost_Skull_Scout.glb")
 const ORC := preload("res://assets/creatures/Orc_Scout.glb")
+const FX := preload("res://scripts/fx.gd")
 static var _warning_mesh: CylinderMesh
 static var _warning_material: StandardMaterial3D
 var is_orc := false
