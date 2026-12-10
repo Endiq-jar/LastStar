@@ -461,10 +461,11 @@ func _trigger_intro_skill() -> void:
 	FX.ring_burst(get_parent(), global_position + Vector3(0, 0.5, 0), elem_col, 4.2)
 	FX.sparkle(get_parent(), global_position + Vector3(0, 1.0, 0), elem_col, 2.5)
 
-	if rig != null:
+	var vis: Node3D = rig.get("visual") as Node3D
+	if vis != null:
 		var tw_rig := create_tween()
-		tw_rig.tween_property(rig, "scale", Vector3(1.15, 0.85, 1.15), 0.08)
-		tw_rig.tween_property(rig, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw_rig.tween_property(vis, "scale", Vector3(1.15, 0.85, 1.15), 0.08)
+		tw_rig.tween_property(vis, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	var intro_names := {
 		0: "Tempest Sweep",
@@ -477,15 +478,16 @@ func _trigger_intro_skill() -> void:
 
 	for enemy in get_tree().get_nodes_in_group("enemy"):
 		if enemy is Node3D and is_instance_valid(enemy):
-			var d := global_position.distance_to(enemy.global_position)
-			if d < 6.5 and enemy.has_method("take_hit"):
-				var dir := (enemy.global_position - global_position).normalized()
+			var en := enemy as Node3D
+			var d := global_position.distance_to(en.global_position)
+			if d < 6.5 and en.has_method("take_hit"):
+				var dir: Vector3 = (en.global_position - global_position).normalized()
 				if elem_id == 0:
 					dir = -dir * 0.4
 				var pwr := 38.0 * Game.attack_power() / 20.0
-				if enemy.has_method("take_stagger"):
-					enemy.call("take_stagger", 25.0)
-				enemy.call("take_hit", pwr, elem_id, dir)
+				if en.has_method("take_stagger"):
+					en.call("take_stagger", 25.0)
+				en.call("take_hit", pwr, elem_id, dir)
 
 
 func _snap_to_ground(at: Vector3) -> void:
@@ -1144,10 +1146,11 @@ func _do_burst() -> void:
 		tw_cam.tween_property(_camera, "fov", orig_fov - 14.0, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw_cam.tween_property(_camera, "fov", orig_fov, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-	if rig != null:
+	var vis: Node3D = rig.get("visual") as Node3D
+	if vis != null:
 		var tw_rig := create_tween()
-		tw_rig.tween_property(rig, "position:y", 0.45, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw_rig.tween_property(rig, "position:y", 0.0, 0.25).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw_rig.tween_property(vis, "position:y", 0.45, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw_rig.tween_property(vis, "position:y", 0.0, 0.25).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 
 	var burst_mult := 1.0
 	var sonatas := Game.get_active_sonatas()
