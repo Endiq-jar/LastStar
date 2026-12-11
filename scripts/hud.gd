@@ -354,8 +354,8 @@ func _build() -> void:
 	var bottom_center := VBoxContainer.new()
 	bottom_center.name = "BottomCenter"
 	bottom_center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_center.offset_left = -220
-	bottom_center.offset_right = 148
+	bottom_center.offset_left = -175
+	bottom_center.offset_right = 175
 	bottom_center.offset_top = -178
 	bottom_center.offset_bottom = -18
 	bottom_center.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -374,13 +374,13 @@ func _build() -> void:
 
 	# Health bar container with centered text
 	var hp_box := PanelContainer.new()
-	hp_box.custom_minimum_size = Vector2(380, 20)
+	hp_box.custom_minimum_size = Vector2(330, 20)
 	hp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_box.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	bottom_center.add_child(hp_box)
 
 	_hp_bar = ProgressBar.new()
-	_hp_bar.custom_minimum_size = Vector2(360, 18)
+	_hp_bar.custom_minimum_size = Vector2(330, 18)
 	_hp_bar.max_value = Game.max_hp()
 	_hp_bar.value = Game.current_hp()
 	_hp_bar.show_percentage = false
@@ -404,7 +404,7 @@ func _build() -> void:
 	# Stamina Bar
 	_stamina = ProgressBar.new()
 	_stamina.max_value = Game.MAX_STAMINA
-	_stamina.custom_minimum_size = Vector2(320, 8)
+	_stamina.custom_minimum_size = Vector2(300, 8)
 	_stamina.show_percentage = false
 	_stamina.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stamina.add_theme_stylebox_override("background", _bar_bg())
@@ -424,14 +424,14 @@ func _build() -> void:
 	var navigation := HBoxContainer.new()
 	navigation.name = "GameplayNavigation"
 	navigation.alignment = BoxContainer.ALIGNMENT_CENTER
-	navigation.add_theme_constant_override("separation", 6)
+	navigation.add_theme_constant_override("separation", 4)
 	bottom_center.add_child(navigation)
 
-	for entry in [["Inventory", "Bag [B]", "Inventory"], ["Journal", "Quests [J]", "Quests"], ["Hero", "Hero [C]", "Character"]]:
+	for entry in [["Inventory", "Bag", "Inventory"], ["Journal", "Journal", "Quests"]]:
 		var button := Button.new()
 		button.name = entry[0] + "Button"
 		button.text = entry[1]
-		button.custom_minimum_size = Vector2(0, 32)
+		button.custom_minimum_size = Vector2(52, 30)
 		button.add_theme_font_size_override("font_size", 11)
 		UI.button(button, false, true)
 		UI.icon(button, "Quests" if entry[0] == "Journal" else str(entry[0]))
@@ -440,8 +440,8 @@ func _build() -> void:
 
 	var talk := Button.new()
 	talk.name = "TalkButton"
-	talk.text = "Talk [F]"
-	talk.custom_minimum_size = Vector2(0, 32)
+	talk.text = "Talk"
+	talk.custom_minimum_size = Vector2(46, 30)
 	talk.add_theme_font_size_override("font_size", 11)
 	UI.button(talk, false, true)
 	talk.pressed.connect(_talk_to_guard)
@@ -449,8 +449,8 @@ func _build() -> void:
 
 	var dodge := Button.new()
 	dodge.name = "DodgeButton"
-	dodge.text = "Dash [Shift]"
-	dodge.custom_minimum_size = Vector2(0, 32)
+	dodge.text = "Dodge"
+	dodge.custom_minimum_size = Vector2(50, 30)
 	dodge.add_theme_font_size_override("font_size", 11)
 	UI.button(dodge, false, true)
 	dodge.pressed.connect(func(): _emit_action("dodge"))
@@ -458,8 +458,8 @@ func _build() -> void:
 
 	var heavy := Button.new()
 	heavy.name = "HeavyButton"
-	heavy.text = "Heavy [R]"
-	heavy.custom_minimum_size = Vector2(0, 32)
+	heavy.text = "Heavy"
+	heavy.custom_minimum_size = Vector2(50, 30)
 	heavy.add_theme_font_size_override("font_size", 11)
 	UI.button(heavy, false, true)
 	heavy.pressed.connect(func(): _emit_action("heavy_attack"))
@@ -467,8 +467,8 @@ func _build() -> void:
 
 	var parry := Button.new()
 	parry.name = "ParryButton"
-	parry.text = "Parry [V]"
-	parry.custom_minimum_size = Vector2(0, 32)
+	parry.text = "Parry"
+	parry.custom_minimum_size = Vector2(48, 30)
 	parry.add_theme_font_size_override("font_size", 11)
 	UI.button(parry, false, true)
 	parry.pressed.connect(func(): _emit_action("parry"))
@@ -485,7 +485,7 @@ func _build() -> void:
 	energy_row.add_child(e_label)
 	_energy = ProgressBar.new()
 	_energy.max_value = Game.MAX_ENERGY
-	_energy.custom_minimum_size = Vector2(180, 8)
+	_energy.custom_minimum_size = Vector2(160, 8)
 	_energy.show_percentage = false
 	_energy.add_theme_stylebox_override("background", _bar_bg())
 	_energy.add_theme_stylebox_override("fill", _bar_fill(Color(0.76, 0.62, 0.98)))
@@ -495,27 +495,27 @@ func _build() -> void:
 	var actions := HBoxContainer.new()
 	actions.name = "ActionCluster"
 	actions.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	actions.offset_left = -440
-	actions.offset_top = -140
-	actions.offset_right = -20
-	actions.offset_bottom = -20
+	actions.offset_left = -390
+	actions.offset_top = -130
+	actions.offset_right = -16
+	actions.offset_bottom = -16
 	actions.alignment = BoxContainer.ALIGNMENT_END
-	actions.add_theme_constant_override("separation", 10)
+	actions.add_theme_constant_override("separation", 8)
 	root.add_child(actions)
 
-	var jump_btn := _action_button("Jump", Color(0.55, 0.9, 1.0), Vector2(74, 74), "jump", "Space")
+	var jump_btn := _action_button("Jump", Color(0.55, 0.9, 1.0), Vector2(68, 68), "jump", "Space")
 	actions.add_child(jump_btn)
 	HoldButton.bind(jump_btn, _press_jump)
 
-	_skill_button = _action_button("Skill", Color(0.5, 0.95, 0.75), Vector2(88, 88), "skill", "E")
+	_skill_button = _action_button("Skill", Color(0.5, 0.95, 0.75), Vector2(78, 78), "skill", "E")
 	actions.add_child(_skill_button)
 	HoldButton.bind(_skill_button, func(): _emit_action("skill"))
 
-	var attack_btn := _action_button("Attack", Color(1.0, 0.85, 0.5), Vector2(104, 104), "attack", "LMB")
+	var attack_btn := _action_button("Attack", Color(1.0, 0.85, 0.5), Vector2(92, 92), "attack", "LMB")
 	actions.add_child(attack_btn)
 	HoldButton.bind(attack_btn, func(): _emit_action("attack"))
 
-	_burst_button = _action_button("Burst", Color(1.0, 0.75, 0.4), Vector2(92, 92), "burst", "Q")
+	_burst_button = _action_button("Burst", Color(1.0, 0.75, 0.4), Vector2(82, 82), "burst", "Q")
 	actions.add_child(_burst_button)
 	HoldButton.bind(_burst_button, func(): _emit_action("burst"))
 

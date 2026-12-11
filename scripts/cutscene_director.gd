@@ -392,7 +392,10 @@ const CUTSCENES := [
 				"flash": Color(1.0, 0.9, 0.6, 0.6)
 			}
 		]
-	},
+	}
+]
+
+const EXPANSION_CUTSCENES := [
 	{
 		"id": "vorath_awakening",
 		"act": "Expansion Act I",
@@ -720,6 +723,9 @@ func skip_cutscene() -> void:
 
 func _find_cutscene(id: String) -> Dictionary:
 	for c in CUTSCENES:
+		if str(c["id"]) == id:
+			return c
+	for c in EXPANSION_CUTSCENES:
 		if str(c["id"]) == id:
 			return c
 	return {}
