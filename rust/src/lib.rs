@@ -416,6 +416,21 @@ unsafe fn return_packed_i32(api: &Api, data: &[i32], r_ret: GDExtensionVariantPt
     (api.dtor_packed_i32)(arr.ptr());
 }
 
+unsafe fn return_packed_f32(api: &Api, data: &[f32], r_ret: GDExtensionVariantPtr) {
+    let mut arr = Opaque::zero();
+    (api.ctor_packed_f32)(arr.ptr(), null());
+    if !data.is_empty() {
+        let n = data.len() as i64;
+        let arg: *const c_void = (&n as *const i64) as *const c_void;
+        let mut dummy: i64 = 0;
+        (api.packed_f32_resize)(arr.ptr(), &arg, (&mut dummy as *mut i64) as *mut c_void, 1);
+        let dst = (api.packed_f32_idx)(arr.ptr(), 0);
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+    (api.from_packed_f32)(r_ret, arr.ptr());
+    (api.dtor_packed_f32)(arr.ptr());
+}
+
 unsafe fn return_packed_v2(api: &Api, data: &[[f32; 2]], r_ret: GDExtensionVariantPtr) {
     let mut arr = Opaque::zero();
     (api.ctor_packed_v2)(arr.ptr(), null());
@@ -952,6 +967,284 @@ pub fn filter_grass_candidates_kernel(
     keep
 }
 
+pub fn pack_multimesh_transforms_kernel(
+    positions: &[[f32; 3]],
+    yaw_rotations: &[f32],
+    scales: &[f32],
+) -> Vec<f32> {
+    let n = positions.len();
+    let mut out = Vec::with_capacity(n * 12);
+    for i in 0..n {
+        let p = positions[i];
+        let yaw = if i < yaw_rotations.len() { yaw_rotations[i] } else { 0.0 };
+        let s = if i < scales.len() { scales[i] } else { 1.0 };
+        let (sin_y, cos_y) = (yaw.sin(), yaw.cos());
+
+        out.push(cos_y * s);
+        out.push(0.0);
+        out.push(-sin_y * s);
+        out.push(p[0]);
+
+        out.push(0.0);
+        out.push(s);
+        out.push(0.0);
+        out.push(p[1]);
+
+        out.push(sin_y * s);
+        out.push(0.0);
+        out.push(cos_y * s);
+        out.push(p[2]);
+    }
+    out
+}
+
+pub fn frustum_cull_spheres_kernel(
+    planes_24: &[f32],
+    spheres_4n: &[f32],
+) -> Vec<i32> {
+    if planes_24.len() < 24 {
+        return (0..(spheres_4n.len() / 4) as i32).collect();
+    }
+    let count = spheres_4n.len() / 4;
+    let mut visible = Vec::with_capacity(count);
+
+    let mut p = [[0.0f32; 4]; 6];
+    for i in 0..6 {
+        p[i] = [
+            planes_24[i * 4],
+            planes_24[i * 4 + 1],
+            planes_24[i * 4 + 2],
+            planes_24[i * 4 + 3],
+        ];
+    }
+
+    for i in 0..count {
+        let base = i * 4;
+        let x = spheres_4n[base];
+        let y = spheres_4n[base + 1];
+        let z = spheres_4n[base + 2];
+        let r = spheres_4n[base + 3];
+
+        let mut in_frustum = true;
+        for plane in &p {
+            let dist = plane[0] * x + plane[1] * y + plane[2] * z + plane[3];
+            if dist < -r {
+                in_frustum = false;
+                break;
+            }
+        }
+        if in_frustum {
+            visible.push(i as i32);
+        }
+    }
+    visible
+}
+
+#[inline(always)]
+fn hash_2d(ix: i32, iz: i32) -> f32 {
+    let mut h = ix.wrapping_mul(374761393).wrapping_add(iz.wrapping_mul(668265263));
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    ((h ^ (h >> 16)) as f32) * (1.0 / 2147483648.0)
+}
+
+#[inline(always)]
+fn smooth_interp(a: f32, b: f32, t: f32) -> f32 {
+    let t_smooth = t * t * (3.0 - 2.0 * t);
+    a + (b - a) * t_smooth
+}
+
+#[inline(always)]
+fn perlin_2d(x: f32, z: f32) -> f32 {
+    let x0 = x.floor() as i32;
+    let z0 = z.floor() as i32;
+    let x1 = x0 + 1;
+    let z1 = z0 + 1;
+
+    let fx = x - x.floor();
+    let fz = z - z.floor();
+
+    let v00 = hash_2d(x0, z0);
+    let v10 = hash_2d(x1, z0);
+    let v01 = hash_2d(x0, z1);
+    let v11 = hash_2d(x1, z1);
+
+    let i1 = smooth_interp(v00, v10, fx);
+    let i2 = smooth_interp(v01, v11, fx);
+    smooth_interp(i1, i2, fz)
+}
+
+pub fn eval_fbm_noise_kernel(
+    xs: &[f32],
+    zs: &[f32],
+    octaves: i32,
+    lacunarity: f32,
+    gain: f32,
+    freq: f32,
+) -> Vec<f32> {
+    let n = xs.len().min(zs.len());
+    let mut out = Vec::with_capacity(n);
+    let octs = octaves.clamp(1, 8);
+
+    for i in 0..n {
+        let mut x = xs[i] * freq;
+        let mut z = zs[i] * freq;
+        let mut amp = 1.0f32;
+        let mut total = 0.0f32;
+        let mut max_amp = 0.0f32;
+
+        for _ in 0..octs {
+            total += perlin_2d(x, z) * amp;
+            max_amp += amp;
+            amp *= gain;
+            x *= lacunarity;
+            z *= lacunarity;
+        }
+
+        out.push(if max_amp > 0.0 { total / max_amp } else { 0.0 });
+    }
+    out
+}
+
+pub fn query_nearby_entities_kernel(
+    center: [f32; 3],
+    max_dist: f32,
+    positions: &[[f32; 3]],
+) -> Vec<i32> {
+    let max_dist_sq = max_dist * max_dist;
+    let mut out = Vec::new();
+    for (i, p) in positions.iter().enumerate() {
+        let dx = p[0] - center[0];
+        let dy = p[1] - center[1];
+        let dz = p[2] - center[2];
+        let d_sq = dx * dx + dy * dy + dz * dz;
+        if d_sq <= max_dist_sq {
+            out.push(i as i32);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Standard C ABI Exports for C / C++ / C# (P/Invoke) Integration
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn laststar_pack_transforms(
+    positions_xyz: *const f32,
+    yaw_rotations: *const f32,
+    scales: *const f32,
+    count: u32,
+    out_transforms12: *mut f32,
+) -> i32 {
+    if positions_xyz.is_null() || out_transforms12.is_null() || count == 0 {
+        return -1;
+    }
+    let pos_slice = std::slice::from_raw_parts(positions_xyz as *const [f32; 3], count as usize);
+    let yaw_slice = if yaw_rotations.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(yaw_rotations, count as usize)
+    };
+    let scale_slice = if scales.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(scales, count as usize)
+    };
+
+    let packed = pack_multimesh_transforms_kernel(pos_slice, yaw_slice, scale_slice);
+    std::ptr::copy_nonoverlapping(packed.as_ptr(), out_transforms12, packed.len());
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn laststar_frustum_cull_spheres(
+    planes_24: *const f32,
+    spheres_4n: *const f32,
+    count: u32,
+    out_visible_indices: *mut i32,
+    out_visible_count: *mut u32,
+) -> i32 {
+    if planes_24.is_null() || spheres_4n.is_null() || out_visible_indices.is_null() || out_visible_count.is_null() {
+        return -1;
+    }
+    let planes = std::slice::from_raw_parts(planes_24, 24);
+    let spheres = std::slice::from_raw_parts(spheres_4n, (count * 4) as usize);
+    let visible = frustum_cull_spheres_kernel(planes, spheres);
+
+    std::ptr::copy_nonoverlapping(visible.as_ptr(), out_visible_indices, visible.len());
+    *out_visible_count = visible.len() as u32;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn laststar_eval_fbm_noise(
+    xs: *const f32,
+    zs: *const f32,
+    count: u32,
+    octaves: i32,
+    lacunarity: f32,
+    gain: f32,
+    freq: f32,
+    out_heights: *mut f32,
+) -> i32 {
+    if xs.is_null() || zs.is_null() || out_heights.is_null() || count == 0 {
+        return -1;
+    }
+    let x_slice = std::slice::from_raw_parts(xs, count as usize);
+    let z_slice = std::slice::from_raw_parts(zs, count as usize);
+    let heights = eval_fbm_noise_kernel(x_slice, z_slice, octaves, lacunarity, gain, freq);
+    std::ptr::copy_nonoverlapping(heights.as_ptr(), out_heights, heights.len());
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn laststar_query_nearby(
+    cx: f32,
+    cy: f32,
+    cz: f32,
+    max_dist: f32,
+    positions_xyz: *const f32,
+    count: u32,
+    out_indices: *mut i32,
+    out_count: *mut u32,
+) -> i32 {
+    if positions_xyz.is_null() || out_indices.is_null() || out_count.is_null() {
+        return -1;
+    }
+    let pos_slice = std::slice::from_raw_parts(positions_xyz as *const [f32; 3], count as usize);
+    let indices = query_nearby_entities_kernel([cx, cy, cz], max_dist, pos_slice);
+    std::ptr::copy_nonoverlapping(indices.as_ptr(), out_indices, indices.len());
+    *out_count = indices.len() as u32;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn laststar_filter_grass(
+    xs: *const f32,
+    zs: *const f32,
+    heights: *const f32,
+    slopes: *const f32,
+    blocked: *const i32,
+    count: u32,
+    sea_margin: f32,
+    out_keep_indices: *mut i32,
+    out_keep_count: *mut u32,
+) -> i32 {
+    if xs.is_null() || zs.is_null() || heights.is_null() || slopes.is_null() || blocked.is_null() || out_keep_indices.is_null() || out_keep_count.is_null() || count == 0 {
+        return -1;
+    }
+    let n = count as usize;
+    let xs_s = std::slice::from_raw_parts(xs, n);
+    let zs_s = std::slice::from_raw_parts(zs, n);
+    let hs_s = std::slice::from_raw_parts(heights, n);
+    let ss_s = std::slice::from_raw_parts(slopes, n);
+    let blk_s = std::slice::from_raw_parts(blocked, n);
+    let keep = filter_grass_candidates_kernel(xs_s, zs_s, hs_s, ss_s, blk_s, sea_margin);
+    std::ptr::copy_nonoverlapping(keep.as_ptr(), out_keep_indices, keep.len());
+    *out_keep_count = keep.len() as u32;
+    0
+}
+
 unsafe extern "C" fn call_native_info(
     _ud: *mut c_void,
     _inst: GDExtensionClassInstancePtr,
@@ -1121,6 +1414,104 @@ unsafe extern "C" fn call_filter_grass(
         return;
     };
     return_packed_i32(api, &keep, r_return);
+}
+
+unsafe extern "C" fn call_pack_multimesh_transforms(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 3, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(packed) = with_packed_v3(api, args, 0, r_error, |pos| {
+        with_packed_f32(api, args, 1, r_error, |rot| {
+            with_packed_f32(api, args, 2, r_error, |scales| {
+                pack_multimesh_transforms_kernel(pos, rot, scales)
+            })
+        })
+    })
+    .flatten()
+    .flatten() else {
+        return;
+    };
+    return_packed_f32(api, &packed, r_return);
+}
+
+unsafe extern "C" fn call_frustum_cull_spheres(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 2, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(vis) = with_packed_f32(api, args, 0, r_error, |planes| {
+        with_packed_f32(api, args, 1, r_error, |spheres| {
+            frustum_cull_spheres_kernel(planes, spheres)
+        })
+    })
+    .flatten() else {
+        return;
+    };
+    return_packed_i32(api, &vis, r_return);
+}
+
+unsafe extern "C" fn call_eval_fbm_noise(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 6, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(octs) = read_int(api, args, 2, r_error) else { return };
+    let Some(lac) = read_f32(api, args, 3, r_error) else { return };
+    let Some(gain) = read_f32(api, args, 4, r_error) else { return };
+    let Some(freq) = read_f32(api, args, 5, r_error) else { return };
+    let Some(heights) = with_packed_f32(api, args, 0, r_error, |xs| {
+        with_packed_f32(api, args, 1, r_error, |zs| {
+            eval_fbm_noise_kernel(xs, zs, octs as i32, lac, gain, freq)
+        })
+    })
+    .flatten() else {
+        return;
+    };
+    return_packed_f32(api, &heights, r_return);
+}
+
+unsafe extern "C" fn call_query_nearby_entities(
+    _ud: *mut c_void,
+    _inst: GDExtensionClassInstancePtr,
+    args: *const GDExtensionConstVariantPtr,
+    arg_count: GDExtensionInt,
+    r_return: GDExtensionVariantPtr,
+    r_error: *mut GDExtensionCallError,
+) {
+    if !check_argc(arg_count, 3, r_error) {
+        return;
+    }
+    let api = API.get().expect("api");
+    let Some(center) = read_v3(api, args, 0, r_error) else { return };
+    let Some(max_dist) = read_f32(api, args, 1, r_error) else { return };
+    let Some(indices) = with_packed_v3(api, args, 2, r_error, |pos| {
+        query_nearby_entities_kernel(center, max_dist, pos)
+    }) else {
+        return;
+    };
+    return_packed_i32(api, &indices, r_return);
 }
 
 unsafe extern "C" fn create_instance(_userdata: *mut c_void) -> GDExtensionObjectPtr {
@@ -1321,6 +1712,52 @@ unsafe extern "C" fn initialize_level(_userdata: *mut c_void, level: i32) {
         call_discord_rpc_status,
         VARIANT_STRING,
         &[],
+    );
+    register_method(
+        api,
+        c"pack_multimesh_transforms",
+        call_pack_multimesh_transforms,
+        VARIANT_PACKED_FLOAT32_ARRAY,
+        &[
+            VARIANT_PACKED_VECTOR3_ARRAY,
+            VARIANT_PACKED_FLOAT32_ARRAY,
+            VARIANT_PACKED_FLOAT32_ARRAY,
+        ],
+    );
+    register_method(
+        api,
+        c"frustum_cull_spheres",
+        call_frustum_cull_spheres,
+        VARIANT_PACKED_INT32_ARRAY,
+        &[
+            VARIANT_PACKED_FLOAT32_ARRAY,
+            VARIANT_PACKED_FLOAT32_ARRAY,
+        ],
+    );
+    register_method(
+        api,
+        c"eval_fbm_noise_batch",
+        call_eval_fbm_noise,
+        VARIANT_PACKED_FLOAT32_ARRAY,
+        &[
+            VARIANT_PACKED_FLOAT32_ARRAY,
+            VARIANT_PACKED_FLOAT32_ARRAY,
+            VARIANT_INT,
+            VARIANT_FLOAT,
+            VARIANT_FLOAT,
+            VARIANT_FLOAT,
+        ],
+    );
+    register_method(
+        api,
+        c"query_nearby_entities",
+        call_query_nearby_entities,
+        VARIANT_PACKED_INT32_ARRAY,
+        &[
+            VARIANT_VECTOR3,
+            VARIANT_FLOAT,
+            VARIANT_PACKED_VECTOR3_ARRAY,
+        ],
     );
 }
 
@@ -2130,5 +2567,61 @@ mod tests {
         assert_eq!(len, cmd.len());
         let decoded = bytes_from_i32_slice(&[72, 101, 121]);
         assert_eq!(decoded, "Hey");
+    }
+
+    #[test]
+    fn test_pack_multimesh_transforms() {
+        let pos = [[10.0, 20.0, 30.0], [0.0, 5.0, 0.0]];
+        let yaws = [0.0, std::f32::consts::FRAC_PI_2];
+        let scales = [2.0, 1.0];
+        let packed = pack_multimesh_transforms_kernel(&pos, &yaws, &scales);
+        assert_eq!(packed.len(), 24);
+        assert!((packed[0] - 2.0).abs() < 1e-5);
+        assert!((packed[3] - 10.0).abs() < 1e-5);
+        assert!((packed[7] - 20.0).abs() < 1e-5);
+        assert!((packed[11] - 30.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_frustum_cull_spheres() {
+        let planes = [
+            1.0, 0.0, 0.0, 100.0,
+            -1.0, 0.0, 0.0, 100.0,
+            0.0, 1.0, 0.0, 100.0,
+            0.0, -1.0, 0.0, 100.0,
+            0.0, 0.0, 1.0, 100.0,
+            0.0, 0.0, -1.0, 100.0,
+        ];
+        let spheres = [
+            0.0, 0.0, 0.0, 5.0,
+            200.0, 0.0, 0.0, 5.0,
+            50.0, 50.0, 50.0, 1.0,
+        ];
+        let vis = frustum_cull_spheres_kernel(&planes, &spheres);
+        assert_eq!(vis, vec![0, 2]);
+    }
+
+    #[test]
+    fn test_eval_fbm_noise() {
+        let xs = [0.0, 10.0, 20.0];
+        let zs = [0.0, 10.0, 20.0];
+        let heights = eval_fbm_noise_kernel(&xs, &zs, 4, 2.0, 0.5, 0.05);
+        assert_eq!(heights.len(), 3);
+        for h in &heights {
+            assert!(*h >= -1.0 && *h <= 1.0, "noise height out of bounds: {}", h);
+        }
+    }
+
+    #[test]
+    fn test_query_nearby_entities() {
+        let center = [0.0, 0.0, 0.0];
+        let pos = [
+            [1.0, 2.0, 1.0],
+            [10.0, 0.0, 0.0],
+            [2.0, 2.0, 2.0],
+            [50.0, 50.0, 50.0],
+        ];
+        let nearby = query_nearby_entities_kernel(center, 5.0, &pos);
+        assert_eq!(nearby, vec![0, 2]);
     }
 }

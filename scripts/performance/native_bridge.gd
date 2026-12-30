@@ -137,3 +137,116 @@ static func discord_rpc_status() -> String:
 		return "fallback"
 	return str(_native.call(&"discord_rpc_status"))
 
+
+static func pack_multimesh_transforms(
+	positions: PackedVector3Array,
+	yaw_rotations: PackedFloat32Array = [],
+	scales: PackedFloat32Array = []
+) -> PackedFloat32Array:
+	if is_available() and _native.has_method(&"pack_multimesh_transforms"):
+		var res: Variant = _native.call(&"pack_multimesh_transforms", positions, yaw_rotations, scales)
+		if res is PackedFloat32Array:
+			return res
+	var n := positions.size()
+	var out := PackedFloat32Array()
+	out.resize(n * 12)
+	var ptr := 0
+	for i in range(n):
+		var p := positions[i]
+		var yaw := yaw_rotations[i] if i < yaw_rotations.size() else 0.0
+		var s := scales[i] if i < scales.size() else 1.0
+		var sin_y := sin(yaw)
+		var cos_y := cos(yaw)
+		out[ptr] = cos_y * s; ptr += 1
+		out[ptr] = 0.0; ptr += 1
+		out[ptr] = -sin_y * s; ptr += 1
+		out[ptr] = p.x; ptr += 1
+
+		out[ptr] = 0.0; ptr += 1
+		out[ptr] = s; ptr += 1
+		out[ptr] = 0.0; ptr += 1
+		out[ptr] = p.y; ptr += 1
+
+		out[ptr] = sin_y * s; ptr += 1
+		out[ptr] = 0.0; ptr += 1
+		out[ptr] = cos_y * s; ptr += 1
+		out[ptr] = p.z; ptr += 1
+	return out
+
+
+static func frustum_cull_spheres(
+	planes: PackedFloat32Array,
+	spheres: PackedFloat32Array
+) -> PackedInt32Array:
+	if is_available() and _native.has_method(&"frustum_cull_spheres"):
+		var res: Variant = _native.call(&"frustum_cull_spheres", planes, spheres)
+		if res is PackedInt32Array:
+			return res
+	var count := spheres.size() / 4
+	var out := PackedInt32Array()
+	if planes.size() < 24:
+		out.resize(count)
+		for i in range(count):
+			out[i] = i
+		return out
+	for i in range(count):
+		var base := i * 4
+		var sx := spheres[base]
+		var sy := spheres[base + 1]
+		var sz := spheres[base + 2]
+		var sr := spheres[base + 3]
+		var inside := true
+		for p_idx in range(6):
+			var p_base := p_idx * 4
+			var dist := planes[p_base] * sx + planes[p_base + 1] * sy + planes[p_base + 2] * sz + planes[p_base + 3]
+			if dist < -sr:
+				inside = false
+				break
+		if inside:
+			out.append(i)
+	return out
+
+
+static func eval_fbm_noise_batch(
+	xs: PackedFloat32Array,
+	zs: PackedFloat32Array,
+	octaves: int = 4,
+	lacunarity: float = 2.0,
+	gain: float = 0.5,
+	freq: float = 0.02
+) -> PackedFloat32Array:
+	if is_available() and _native.has_method(&"eval_fbm_noise_batch"):
+		var res: Variant = _native.call(&"eval_fbm_noise_batch", xs, zs, octaves, lacunarity, gain, freq)
+		if res is PackedFloat32Array:
+			return res
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise.fractal_octaves = octaves
+	noise.fractal_lacunarity = lacunarity
+	noise.fractal_gain = gain
+	noise.frequency = freq
+	var n := mini(xs.size(), zs.size())
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in range(n):
+		out[i] = noise.get_noise_2d(xs[i], zs[i])
+	return out
+
+
+static func query_nearby_entities(
+	center: Vector3,
+	max_dist: float,
+	positions: PackedVector3Array
+) -> PackedInt32Array:
+	if is_available() and _native.has_method(&"query_nearby_entities"):
+		var res: Variant = _native.call(&"query_nearby_entities", center, max_dist, positions)
+		if res is PackedInt32Array:
+			return res
+	var max_sq := max_dist * max_dist
+	var out := PackedInt32Array()
+	for i in range(positions.size()):
+		if positions[i].distance_squared_to(center) <= max_sq:
+			out.append(i)
+	return out
+
+
